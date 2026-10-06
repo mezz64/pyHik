@@ -27,6 +27,7 @@ except ImportError:
 import threading
 import requests
 from requests.auth import HTTPDigestAuth
+import urllib3
 
 # Make pydispatcher optional to support legacy implentations
 # New usage should implement the event_callback
@@ -64,6 +65,12 @@ UNTYPED_PACKET_LOG_LIMIT = 1000
 # few hundred; anything longer is not an event (e.g. binary picture data whose
 # line happens to start with '{') and is dropped.
 JSON_PART_LIMIT = 65536
+
+# Most the event stream returns at one read: whatever has arrived, up to this.
+STREAM_READ_SIZE = 65536
+
+# How a line that completes an event ends.
+_EVENT_ENDS = (b'</EventNotificationAlert>', b'}')
 
 # JSON keys that can be used as XML element names as they are.
 _XML_NAME = re.compile(r'^[A-Za-z_][\w.-]*$')
@@ -106,6 +113,41 @@ def json_event_to_element(text):
     root = ET.Element('EventNotificationAlert')
     add(root, data)
     return root
+
+
+def _stream_lines(response):
+    """Yield the lines of the event stream as soon as they arrive.
+
+    requests' iter_lines() reads in 512 byte blocks and waits for each block to
+    fill. On a device that does not use chunked transfer encoding, the end of
+    an event then sat in a part filled block until the next event pushed more
+    data through, which delayed events on quiet devices (#134). read1() returns
+    whatever has arrived instead.
+
+    Lines come without their line break, as from iter_lines(). A line that ends
+    an event (its closing tag, or a closing brace of JSON) is handed on before
+    its line break arrives: a device may send the break only with the next part.
+    The rest of such a line, if more of it comes, follows as a line of its own.
+    The reader puts an event's lines back together without separators, so it
+    sees the same text either way.
+    """
+    pending = b''
+    while True:
+        data = response.raw.read1(STREAM_READ_SIZE, decode_content=True)
+        if not data:
+            # b'' at the end of the stream; None once it is closed.
+            break
+        lines = (pending + data).splitlines(keepends=True)
+        pending = b''
+        if not lines[-1].endswith((b'\r', b'\n')):
+            pending = lines.pop()
+            if pending.rstrip().endswith(_EVENT_ENDS):
+                lines.append(pending)
+                pending = b''
+        for line in lines:
+            yield line.rstrip(b'\r\n')
+    if pending:
+        yield pending
 
 
 class _StreamCredentialsRefused(Exception):
@@ -1005,7 +1047,7 @@ class HikCamera(object):
                     self._set_stream_connected(True)
                     self.watchdog.start()
 
-                for line in stream.iter_lines():
+                for line in _stream_lines(stream):
                     # _LOGGING.debug('Processing line from %s', self.name)
                     # filter out keep-alive new lines
                     if line:
@@ -1076,9 +1118,11 @@ class HikCamera(object):
             # surfaces. Anything not caught here kills the stream thread and
             # events stop for good until the integration is reloaded.
             # A 401 goes through here too, so that it gets the same cleanup
-            # as any other failure; only its backoff differs.
+            # as any other failure; only its backoff differs. Reading
+            # stream.raw raises urllib3's errors, not requests' wrappers.
             except (_StreamCredentialsRefused, ValueError,
-                    requests.exceptions.RequestException) as err:
+                    requests.exceptions.RequestException,
+                    urllib3.exceptions.HTTPError) as err:
                 fail_count += 1
                 watchdog_reset = reset_event.is_set()
                 reset_event.clear()

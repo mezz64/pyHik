@@ -3,10 +3,12 @@
 import datetime
 import io
 import logging
+import random
 import requests
 import threading
 import time
 import unittest
+import urllib3
 import uuid
 import xml.etree.ElementTree as ET
 
@@ -947,6 +949,26 @@ def killed_after(retries):
     return kill_event
 
 
+def stream_response(blocks=(), at_end=None):
+    """A 200 for the event stream whose reads return `blocks`, then b''.
+
+    at_end, if given, is called at every read that finds the stream ended:
+    once per connection the response is used for.
+    """
+    pending = list(reversed(blocks))
+
+    def read1(amt=None, decode_content=None):
+        if pending:
+            return pending.pop()
+        if at_end is not None:
+            at_end()
+        return b''
+
+    response = MagicMock(status_code=requests.codes.ok)
+    response.raw.read1.side_effect = read1
+    return response
+
+
 
 class UpdateCallbackTestCase(unittest.TestCase):
     def test_removed_callback_stops_receiving_events(self):
@@ -1051,14 +1073,13 @@ class StreamReliabilityTestCase(unittest.TestCase):
         kill_event = threading.Event()
         connections = []
 
-        def lines():
+        def ended():
             connections.append(1)
             if len(connections) == 2:
                 kill_event.set()
-            return iter([])
 
-        camera.hik_request_stream.get.return_value = MagicMock(
-            status_code=requests.codes.ok, iter_lines=lines)
+        camera.hik_request_stream.get.return_value = stream_response(
+            at_end=ended)
 
         timers = []
 
@@ -1144,8 +1165,7 @@ class StreamCredentialsTestCase(unittest.TestCase):
     def test_the_flag_is_cleared_when_the_stream_connects_again(self):
         camera = make_camera()
         camera.hik_request_stream = MagicMock()
-        connected = MagicMock(status_code=requests.codes.ok,
-                              iter_lines=lambda: iter([]))
+        connected = stream_response()
         camera.hik_request_stream.get.side_effect = [
             self.refused(), self.refused(), connected,
             requests.exceptions.ConnectionError("no route to host")]
@@ -1180,8 +1200,7 @@ class StreamCredentialsTestCase(unittest.TestCase):
     def test_a_connection_in_between_starts_the_count_again(self):
         camera = make_camera()
         camera.hik_request_stream = MagicMock()
-        connected = MagicMock(status_code=requests.codes.ok,
-                              iter_lines=lambda: iter([]))
+        connected = stream_response()
         camera.hik_request_stream.get.side_effect = [
             self.refused(), connected, self.refused(),
             requests.exceptions.ConnectionError("no route to host")]
@@ -1279,8 +1298,7 @@ class StreamCredentialsTestCase(unittest.TestCase):
         camera = make_camera()
         camera.hik_request_stream = MagicMock()
         not_found = MagicMock(status_code=requests.codes.not_found)
-        connected = MagicMock(status_code=requests.codes.ok,
-                              iter_lines=lambda: iter([]))
+        connected = stream_response()
         camera.hik_request_stream.get.side_effect = [
             not_found, connected,
             requests.exceptions.ConnectionError("no route to host")]
@@ -1906,13 +1924,9 @@ def stream_once(camera, lines):
     """Run alert_stream() over one connection that sends `lines`, then stop."""
     kill_event = threading.Event()
 
-    def iter_lines():
-        yield from lines
-        kill_event.set()
-
     camera.hik_request_stream = MagicMock()
-    camera.hik_request_stream.get.return_value = MagicMock(
-        status_code=requests.codes.ok, iter_lines=iter_lines)
+    camera.hik_request_stream.get.return_value = stream_response(
+        [b''.join(line + b'\r\n' for line in lines)], at_end=kill_event.set)
     camera.watchdog = MagicMock()
     camera.alert_stream(threading.Event(), kill_event)
 
@@ -2005,6 +2019,160 @@ class JsonAlertStreamTestCase(unittest.TestCase):
             camera.alert_stream(threading.Event(), killed_after(0))
 
         self.assertIn("HTTP 500", logs.output[0])
+
+
+def stream_part(body, content_type=b'application/xml; charset="UTF-8"'):
+    """One part of the multipart event stream, as a device frames it."""
+    if isinstance(body, str):
+        body = body.replace("\n", "\r\n").encode()
+    return (b'--boundary\r\nContent-Type: %s\r\nContent-Length: %d\r\n\r\n%s\r\n'
+            % (content_type, len(body), body))
+
+
+def run_stream(camera, blocks):
+    """Run alert_stream() over one connection whose reads return `blocks`.
+
+    Returns what reached process_stream (as XML) and the warnings logged, in
+    the order they came.
+    """
+    kill_event = threading.Event()
+    outcomes = []
+    camera.hik_request_stream = MagicMock()
+    camera.hik_request_stream.get.return_value = stream_response(
+        blocks, at_end=kill_event.set)
+    camera.watchdog = MagicMock()
+    camera.process_stream = MagicMock(
+        side_effect=lambda tree, raw=None: outcomes.append(ET.tostring(tree)))
+    handler = logging.Handler(logging.WARNING)
+    handler.emit = lambda record: outcomes.append(record.getMessage())
+    log = logging.getLogger("pyhik.hikvision")
+    log.addHandler(handler)
+    try:
+        camera.alert_stream(threading.Event(), kill_event)
+    finally:
+        log.removeHandler(handler)
+    return outcomes
+
+
+class StreamReadingTestCase(unittest.TestCase):
+    """The event stream is read as it arrives (#134)."""
+
+    def handled_before_the_next_read(self, block):
+        """Whether the event in `block` is handled before the stream is read
+        again: iter_lines() held it in a part filled block until more data
+        came, which on a quiet device is the next event."""
+        camera = make_camera()
+        kill_event = threading.Event()
+        seen_at_next_read = []
+
+        def read1(amt=None, decode_content=None):
+            if not seen_at_next_read:
+                seen_at_next_read.append(None)
+                return block
+            seen_at_next_read.append(camera.watchdog.pet.call_count)
+            kill_event.set()
+            return b''
+
+        response = MagicMock(status_code=requests.codes.ok)
+        response.raw.read1.side_effect = read1
+        camera.hik_request_stream = MagicMock()
+        camera.hik_request_stream.get.return_value = response
+        camera.watchdog = MagicMock()
+        camera.alert_stream(threading.Event(), kill_event)
+        return seen_at_next_read[1] == 1
+
+    def test_an_event_is_handled_without_waiting_for_more_data(self):
+        heartbeat = ALERT_XML.format(etype="videoloss", extra="").replace(
+            "<eventState>active", "<eventState>inactive")
+        self.assertTrue(self.handled_before_the_next_read(stream_part(heartbeat)))
+
+    def test_an_event_is_handled_before_its_line_break(self):
+        """A device may send the line break that ends an event only with the
+        next part, as the start of the boundary that follows it."""
+        heartbeat = ALERT_XML.format(etype="videoloss", extra="").replace(
+            "<eventState>active", "<eventState>inactive")
+        for name, block in (
+                ("XML", stream_part(heartbeat)[:-2]),
+                ("JSON", stream_part(b'{"eventType": "videoloss"}',
+                                     b"application/json")[:-2])):
+            with self.subTest(name):
+                self.assertTrue(self.handled_before_the_next_read(block))
+
+    def test_reads_decode_content(self):
+        """iter_lines() decoded a compressed body; reading raw must too."""
+        camera = make_camera()
+        kill_event = threading.Event()
+        response = stream_response([b'x'], at_end=kill_event.set)
+        camera.hik_request_stream = MagicMock()
+        camera.hik_request_stream.get.return_value = response
+        camera.watchdog = MagicMock()
+
+        camera.alert_stream(threading.Event(), kill_event)
+
+        response.raw.read1.assert_called_with(
+            hikvision.STREAM_READ_SIZE, decode_content=True)
+
+    def test_a_closed_response_ends_the_read(self):
+        """read1() returns None, not b'', once the response is closed."""
+        response = MagicMock()
+        response.raw.read1.side_effect = [b'one\r\ntw', None]
+        self.assertEqual(list(hikvision._stream_lines(response)), [b'one', b'tw'])
+
+    def test_an_error_from_the_raw_stream_reconnects(self):
+        """read1() raises urllib3's errors, which requests used to wrap. One
+        escaping the loop would end the thread, and events for good."""
+        for error in (urllib3.exceptions.ReadTimeoutError(None, None, "read timed out"),
+                      urllib3.exceptions.ProtocolError("Connection broken")):
+            with self.subTest(type(error).__name__):
+                camera = make_camera()
+                response = MagicMock(status_code=requests.codes.ok)
+                response.raw.read1.side_effect = error
+                camera.hik_request_stream = MagicMock()
+                camera.hik_request_stream.get.return_value = response
+                camera.watchdog = MagicMock()
+
+                with self.assertLogs("pyhik.hikvision", level=logging.WARNING) as logs:
+                    camera.alert_stream(threading.Event(), killed_after(1))
+
+                self.assertEqual(camera.hik_request_stream.get.call_count, 2)
+                self.assertIn("Connection Failed", logs.output[0])
+
+    def test_events_are_the_same_however_the_stream_arrives(self):
+        """Cut anywhere, a stream gives the same events and warnings as when
+        it is read in one piece, which is what iter_lines() gave."""
+        rng = random.Random(134)
+        alert = ALERT_XML.format(etype="VMD", extra="")
+        json_parts = [b"--MIME_boundary" + part for part in
+                      JSON_STREAM.split(b"--MIME_boundary")[1:]]
+        pieces = [
+            stream_part(alert),
+            stream_part(alert.replace("Motion alarm", "Bewegung äöü")),
+            stream_part(ALERT_XML.format(etype="videoloss", extra="")),
+            stream_part(alert).replace(b"Motion", b"Mo\xfftion"),
+            # Cut off by a newer event before its end tag.
+            stream_part(alert).split(b"<eventState>")[0],
+            # An end tag with no event in front of it.
+            b"</EventNotificationAlert>\r\n",
+            stream_part("<EventNotificationAlert>\n<broken>\n</EventNotificationAlert>"),
+            stream_part(b'{"eventType": "videoloss",\r\n "Nested": {"a": {"b": 1}}}',
+                        b"application/json"),
+            stream_part(b'{"eventType": "VMD", "channelID": 2}', b"application/json"),
+            stream_part(bytes(rng.randrange(256) for _ in range(3000)), b"image/jpeg"),
+            b"\r\n", b"\r\n\r\n", b"--boundary\r\n", b"noise between parts\r\n",
+        ] + json_parts
+        for _ in range(300):
+            stream = b"".join(rng.choice(pieces) for _ in range(rng.randint(1, 12)))
+            cuts = sorted(rng.sample(range(1, len(stream)),
+                                     rng.randint(0, min(60, len(stream) - 1))))
+            blocks = [stream[a:b] for a, b in zip([0] + cuts, cuts + [len(stream)])]
+
+            whole = run_stream(make_camera(), [stream])
+            self.assertEqual(run_stream(make_camera(), blocks), whole)
+
+    def test_lines_as_iter_lines_gave_them(self):
+        stream = b"a\r\nb\n\nc\rd\r\n\r\ne"
+        response = stream_response([stream])
+        self.assertEqual(list(hikvision._stream_lines(response)), stream.splitlines())
 
 
 if __name__ == "__main__":
