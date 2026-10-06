@@ -44,6 +44,7 @@ from pyhik.constants import (
     STREAM_AUTH_RETRY_INTERVAL,
     CHANNEL_NAMES, ID_TYPES,
     VALID_NOTIFICATION_METHODS, TRIGGERS_CAP_SUFFIX, TRIGGERS_CAP_EVENTS,
+    STREAM_READ_SIZE,
     __version__)
 
 # Register the default namespace to avoid ns0: prefixes in serialized XML
@@ -65,9 +66,6 @@ UNTYPED_PACKET_LOG_LIMIT = 1000
 # few hundred; anything longer is not an event (e.g. binary picture data whose
 # line happens to start with '{') and is dropped.
 JSON_PART_LIMIT = 65536
-
-# Most the event stream returns at one read: whatever has arrived, up to this.
-STREAM_READ_SIZE = 65536
 
 # How a line that completes an event ends.
 _EVENT_ENDS = (b'</EventNotificationAlert>', b'}')
