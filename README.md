@@ -145,6 +145,7 @@ Some settings inherently conflict with one another (e.g. enabling WDR while BLC 
 
 * **Result Tracking:**
 * `ImageWriteResult.also_changed` lists the settings that were automatically disabled (e.g. `{"HLC/enabled": "false"}`).
+* If a request fails after that, the error raised has the same list in its `also_changed` attribute.
 * `ImageWriteResult.error_description` explains any conflicts that could not be resolved.
 
 #### Fallback Handling (Sub-Endpoints)
