@@ -147,6 +147,10 @@ Some settings inherently conflict with one another (e.g. enabling WDR while BLC 
 * `ImageWriteResult.also_changed` lists the settings that were automatically disabled (e.g. `{"HLC/enabled": "false"}`).
 * `ImageWriteResult.error_description` explains any conflicts that could not be resolved.
 
+#### Linked Selects
+
+* A feature with an `enabled` flag and a mode is reported as one select that sets both (`linked_enabled_path`), with an off option (`off_value`): BLC mode (`CLOSE`), and image flip (`ImageFlip/ImageFlipStyle`). The flip direction has no off option on the device, which omits it while flip is off and refuses flip on without it, so pyhik adds `OFF` (`off_value_written` is false: choosing it writes only the flag).
+
 #### Fallback Handling (Sub-Endpoints)
 
 * **`notSupport` Handling:** If a camera rejects writes to the full document with a `notSupport` error, the system automatically attempts to use per-feature sub-endpoints (example `/ISAPI/Image/channels/1/Shutter`).
