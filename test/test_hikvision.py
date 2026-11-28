@@ -1573,10 +1573,6 @@ class NamespaceTestCase(unittest.TestCase):
                          [(1, "Door", True)])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class DeviceIdTestCase(unittest.TestCase):
     """The ID of a device, and the one made up for a short deviceID."""
 
@@ -1609,9 +1605,66 @@ class DeviceIdTestCase(unittest.TestCase):
                 "macAddress": "44:19:B6:00:00:01"}
         first = self._camera_id(info)
         self.assertIsInstance(first, uuid.UUID)
-        # The spelling of the address does not matter.
-        self.assertEqual(
-            self._camera_id(dict(info, macAddress="44:19:b6:00:00:01")), first)
+        self.assertEqual(self._camera_id(dict(info)), first)
+        self.assertNotEqual(
+            self._camera_id(dict(info, macAddress="44:19:b6:00:00:02")), first)
+
+    def test_the_format_of_the_mac_address_does_not_matter(self):
+        info = {"deviceName": "Test", "deviceID": "1",
+                "serialNumber": "SN12345", "macAddress": "44:19:B6:00:00:01"}
+        first = self._camera_id(info)
+        for mac in ("44:19:b6:00:00:01", "44-19-b6-00-00-01", "4419b6000001",
+                    "4419.B600.0001", " 44:19:b6:00:00:01 "):
+            with self.subTest(mac=mac):
+                self.assertEqual(
+                    self._camera_id(dict(info, macAddress=mac)), first)
+
+    def test_a_missing_device_id_gets_one_from_the_serial(self):
+        """Not the constructor's 0, shared by every such device."""
+        info = {"deviceName": "Test", "serialNumber": "SN12345"}
+        first = self._camera_id(info)
+        self.assertIsInstance(first, uuid.UUID)
+        self.assertEqual(self._camera_id(dict(info)), first)
+        self.assertNotEqual(
+            self._camera_id(dict(info, serialNumber="SN54321")), first)
+
+    def test_a_missing_device_id_with_nothing_else_gets_a_random_id(self):
+        first = self._camera_id({"deviceName": "Test"})
+        self.assertIsInstance(first, uuid.UUID)
+        self.assertNotEqual(self._camera_id({"deviceName": "Test"}), first)
+
+    def test_devices_sharing_a_serial_are_told_apart_by_their_mac(self):
+        """An OEM batch can report one serial for every device."""
+        info = {"deviceName": "Test", "deviceID": "1",
+                "serialNumber": "SN12345", "macAddress": "44:19:b6:00:00:01"}
+        self.assertNotEqual(
+            self._camera_id(info),
+            self._camera_id(dict(info, macAddress="44:19:b6:00:00:02")))
+
+    def test_placeholder_serials_are_ignored(self):
+        mac = {"deviceName": "Test", "deviceID": "1",
+               "macAddress": "44:19:b6:00:00:01"}
+        without_serial = self._camera_id(mac)
+        for serial in ("0", "N/A", "na", "None", "null", "unknown", "00000000",
+                       "-", "  "):
+            with self.subTest(serial=serial):
+                info = dict(mac, serialNumber=serial)
+                # The same as from the MAC alone.
+                self.assertEqual(self._camera_id(info), without_serial)
+                # Without a MAC, a random one: not one shared with every device
+                # that reports this serial.
+                no_mac = {"deviceName": "Test", "deviceID": "1",
+                          "serialNumber": serial}
+                self.assertNotEqual(self._camera_id(no_mac),
+                                    self._camera_id(no_mac))
+
+    def test_placeholder_mac_addresses_are_ignored(self):
+        info = {"deviceName": "Test", "deviceID": "1", "serialNumber": "SN12345"}
+        from_serial = self._camera_id(info)
+        for mac in ("00:00:00:00:00:00", "ff:ff:ff:ff:ff:ff", "N/A", "0", "1234"):
+            with self.subTest(mac=mac):
+                self.assertEqual(
+                    self._camera_id(dict(info, macAddress=mac)), from_serial)
 
     def test_a_short_device_id_with_nothing_else_gets_a_random_id(self):
         info = {"deviceName": "Test", "deviceID": "1"}
@@ -1622,3 +1675,7 @@ class DeviceIdTestCase(unittest.TestCase):
     def test_an_empty_device_id_does_not_fail(self):
         info = {"deviceName": "Test", "deviceID": None, "serialNumber": "SN1"}
         self.assertIsInstance(self._camera_id(info), uuid.UUID)
+
+
+if __name__ == "__main__":
+    unittest.main()

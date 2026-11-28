@@ -14,6 +14,7 @@ http://oversea-download.hikvision.com/uploadfile/Leaflet/ISAPI/HIKVISION%20ISAPI
 import datetime
 from dataclasses import dataclass
 import logging
+import re
 import uuid
 from urllib.parse import quote, urlparse, urlunparse
 
@@ -105,21 +106,51 @@ report IR status and allow
 _FALLBACK_ID_NAMESPACE = uuid.UUID('5b0f6c5e-2f4e-4a8c-9b52-6d1c3a7e2f10')
 
 
-def _device_id(device_info):
-    """Return the ID of a device: its deviceID, or one made from its serial or MAC.
+# Values that devices report for a serial number they do not really have. Many
+# devices report the same one, so an ID made from it would not be unique.
+_PLACEHOLDER_SERIALS = frozenset(
+    {'n/a', 'na', 'none', 'null', 'unknown', 'default'})
 
-    Some devices report a short deviceID (often a channel or panel number), too
-    short to tell devices apart. They get a UUID instead. It is derived from the
-    serial number, or else the MAC address, so it is the same at every connection
-    and for every client. Only a device that reports neither gets a random one.
+
+def _real_value(value):
+    """Return whether a serial number or MAC address can tell a device apart.
+
+    Placeholders are not: empty, a word such as N/A, or one character over and
+    over (0, 00000000, ffffffffffff).
     """
-    device_id = (device_info.get('deviceID') or '').strip()
+    return (bool(value) and value not in _PLACEHOLDER_SERIALS
+            and len(set(value)) > 1)
+
+
+def _info_text(device_info, key):
+    """Return a deviceInfo value without its spaces, or '' when it is missing."""
+    value = device_info.get(key)
+    return value.strip() if isinstance(value, str) else ''
+
+
+def _device_id(device_info):
+    """Return the ID of a device: its deviceID, or one made from its serial and MAC.
+
+    Some devices report a short deviceID (often a channel or panel number), or
+    none, too short to tell devices apart. They get a UUID instead. It is derived
+    from the serial number and the MAC address, those that are real, so it is the
+    same at every connection and for every client, and two devices that report
+    the same serial are still told apart by their MAC. The MAC is read as its 12
+    hex digits, however the firmware writes it. Only a device that reports
+    neither gets a random one.
+    """
+    device_id = _info_text(device_info, 'deviceID')
     if len(device_id) > 10:
         return device_id
-    for key in ('serialNumber', 'macAddress'):
-        value = (device_info.get(key) or '').strip()
-        if value:
-            return uuid.uuid5(_FALLBACK_ID_NAMESPACE, f'{key}:{value.lower()}')
+    serial = _info_text(device_info, 'serialNumber').lower()
+    mac = re.sub('[^0-9a-f]', '', _info_text(device_info, 'macAddress').lower())
+    parts = []
+    if _real_value(serial):
+        parts.append(f'serialNumber:{serial}')
+    if len(mac) == 12 and _real_value(mac):
+        parts.append(f'macAddress:{mac}')
+    if parts:
+        return uuid.uuid5(_FALLBACK_ID_NAMESPACE, '|'.join(parts))
     return uuid.uuid4()
 
 
@@ -533,11 +564,10 @@ class HikCamera(object):
         if 'nvr' in info_type or 'dvr' in info_type:
             self.device_type = NVR_DEVICE
 
-        for key in device_info:
-            if key == 'deviceName':
-                self.name = device_info[key]
-            elif key == 'deviceID':
-                self.cam_id = _device_id(device_info)
+        if 'deviceName' in device_info:
+            self.name = device_info['deviceName']
+        # Also without a deviceID element at all.
+        self.cam_id = _device_id(device_info)
 
         events_available = self.get_event_triggers(VALID_NOTIFICATION_METHODS)
         if events_available:
