@@ -9,7 +9,7 @@ the retry sequences are exercised.
 from pathlib import Path
 import re
 import unittest
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, call
 from urllib.parse import urlparse
 import xml.etree.ElementTree as ET
 
@@ -654,6 +654,92 @@ class TestAlsoChangedOnErrors(unittest.TestCase):
 
     def test_new_errors_start_empty(self):
         self.assertEqual(ISAPIError("x", 500).also_changed, {})
+
+    def test_the_switch_off_request_itself_fails(self):
+        """A timeout gives no answer: the device may have switched them off."""
+        camera = FakeCamera()
+        original = camera.request
+
+        def request(method, url, **kw):
+            # The first PUT is refused for the conflict; the second one, which
+            # switches the blockers off, times out.
+            if method == "PUT" and len(camera.puts) == 1:
+                camera.puts.append((urlparse(url).path, kw["data"].decode()))
+                raise requests.exceptions.Timeout("slow")
+            return original(method, url, **kw)
+
+        client = client_for(camera)
+        client._session.request.side_effect = request
+        with self.assertRaises(ISAPIConnectionError) as raised:
+            client.set_image_setting("WDR/mode", "open")
+        self.assertEqual(
+            raised.exception.also_changed,
+            {"BLC/enabled": "false", "HLC/enabled": "false"},
+        )
+        self.assertEqual(len(camera.puts), 2)
+
+    @staticmethod
+    def scripted_client(writes, reads):
+        """A client whose writes and reads give these, in this order."""
+        client = ISAPIClient(host="192.168.1.100", username="admin", password="pw")
+        client.put_image_settings = MagicMock(side_effect=writes)
+        client.get_image_values = MagicMock(side_effect=reads)
+        return client
+
+    def test_a_refused_switch_off_is_not_reported(self):
+        """The device answered that it did not switch them off."""
+        client = self.scripted_client(
+            [
+                ImageWriteResult(False, 400, "MutexWithWDR"),
+                ImageWriteResult(False, 403, "invalidOperation"),
+            ],
+            [{"BLC/enabled": "true", "HLC/enabled": "false"}],
+        )
+        result = client.set_image_setting("WDR/mode", "open")
+        self.assertFalse(result.success)
+        self.assertEqual(result.sub_status, "invalidOperation")
+        self.assertEqual(result.also_changed, {})
+
+    def test_a_refused_second_switch_off_keeps_the_first(self):
+        client = self.scripted_client(
+            [
+                ImageWriteResult(False, 400, "MutexWithWDR"),
+                ImageWriteResult(True, 200, "ok"),
+                ImageWriteResult(False, 403, "HLCMutexWDROrDehaze"),
+                ImageWriteResult(False, 403, "invalidOperation"),
+            ],
+            [
+                {"BLC/enabled": "true", "HLC/enabled": "false"},
+                {"BLC/enabled": "false", "HLC/enabled": "true"},
+            ],
+        )
+        result = client.set_image_setting("WDR/mode", "open")
+        self.assertFalse(result.success)
+        self.assertEqual(result.also_changed, {"BLC/enabled": "false"})
+        # The current values are read with get_image_values().
+        self.assertEqual(
+            client.get_image_values.call_args_list,
+            [call(1, False)] * 2,
+        )
+
+    def test_another_exception_after_a_switch_off_is_an_isapi_error(self):
+        """A bug in a helper, for example, does not lose the list."""
+        bug = ValueError("odd value")
+        client = self.scripted_client(
+            [ImageWriteResult(False, 400, "MutexWithWDR"), ImageWriteResult(True, 200, "ok"), bug],
+            [{"BLC/enabled": "true", "HLC/enabled": "false"}],
+        )
+        with self.assertRaises(ISAPIError) as raised:
+            client.set_image_setting("WDR/mode", "open")
+        self.assertEqual(raised.exception.also_changed, {"BLC/enabled": "false"})
+        self.assertIs(raised.exception.__cause__, bug)
+
+    def test_another_exception_before_any_switch_off_is_raised_as_is(self):
+        bug = ValueError("odd value")
+        client = self.scripted_client([bug], [])
+        with self.assertRaises(ValueError) as raised:
+            client.set_image_setting("WDR/mode", "open")
+        self.assertIs(raised.exception, bug)
 
 
 class TestSubEndpointFallback(unittest.TestCase):
