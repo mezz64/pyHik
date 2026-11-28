@@ -264,8 +264,26 @@ class TestLegacy(unittest.TestCase):
 
     def test_event_states_stop_on_a_rejected_password(self):
         camera = FakeCamera({FIELD_PATH: (401, "")})
-        with self.assertRaises(ISAPIAuthError):
-            self.client(camera).get_event_states()
+        client = self.client(camera)
+        with self.assertRaises(ISAPIAuthError) as raised:
+            client.get_event_states()
+        self.assertEqual(raised.exception.status_code, 401)
+        # Nothing is asked after the 401.
+        asked = [call.args[1] for call in client._session.request.call_args_list]
+        self.assertTrue(asked[-1].endswith(FIELD_PATH))
+
+    def test_event_states_leave_out_a_detection_the_user_may_not_read(self):
+        camera = FakeCamera({FIELD_PATH: (403, status(4, "lowPrivilege", 403))})
+        states = self.client(camera).get_event_states()
+        self.assertEqual(
+            {state.type: state.enabled for state in states},
+            {
+                "motionDetection": True,
+                "lineDetection": True,
+                "tamperDetection": False,
+                "sceneChangeDetection": False,
+            },
+        )
 
     def test_set_event_enabled(self):
         camera = FakeCamera()

@@ -821,9 +821,10 @@ class ISAPIClient:
     def get_event_states(self) -> List[EventState]:
         """Get event detection states for all channels.
 
-        A detection the device does not have, or that fails otherwise, is
-        left out. Rejected credentials raise :class:`ISAPIAuthError`: going on
-        would send them again for every detection.
+        A detection the device does not have, that the user may not read
+        (403), or that fails otherwise, is left out. Rejected credentials
+        (401) raise :class:`ISAPIAuthError`: going on would send them again for
+        every detection.
         """
         states = []
         cameras = self.get_cameras()
@@ -833,8 +834,11 @@ class ISAPIClient:
             for event_type in EVENT_ENDPOINTS:
                 try:
                     enabled = self.get_detection_enabled(event_type, channel)
-                except ISAPIAuthError:
-                    raise
+                except ISAPIAuthError as err:
+                    if err.status_code == 401:
+                        raise
+                    # A restricted user missing one detection keeps the others.
+                    continue
                 except ISAPIError:
                     continue
                 states.append(

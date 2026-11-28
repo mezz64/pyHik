@@ -182,7 +182,7 @@ client.get_detection_enabled("lineDetection", channel=2)
 
 * Only the flag right below the document's root is read and written, the camera UI's "Enable" checkbox. The regions and lines inside keep their own flags, and the rest of the document is sent back as it was read. Nothing is sent when it is already so.
 * A detection the device does not have raises `ISAPINotSupportedError`: 404, 501, `notSupport` or `invalidOperation`, also when it comes with a 403. Cameras answer 403 `notSupport` for the detections they lack; that is not about the credentials.
-* A 401, or another 403, raises `ISAPIAuthError`. `get_event_states()` now stops on it instead of trying every other detection with the same credentials.
+* A 401, or another 403, raises `ISAPIAuthError`. `get_event_states()` now stops on a 401 instead of trying every other detection with the same credentials; a detection refused with a 403 is left out, and the others are still read.
 
 ### Checking the ISAPI image settings
 
