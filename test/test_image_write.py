@@ -721,6 +721,65 @@ class TestImageFlip(unittest.TestCase):
         self.assertEqual(get_text(camera.xml, "ImageFlip/enabled"), "false")
         self.assertIsNone(get_text(camera.xml, "ImageFlip/ImageFlipStyle"))
 
+    def test_off_in_any_letter_case(self):
+        """OFF is pyhik's: user input or a stored config can spell it otherwise."""
+        for value in ("off", "Off"):
+            with self.subTest(value=value):
+                camera = FakeCamera(VALUES.replace(self.FLIP_OFF, self.FLIP_ON))
+                result = client_for(camera).set_image_linked_setting(self.style, value)
+                self.assertTrue(result.success)
+                self.assertEqual(get_text(camera.xml, "ImageFlip/enabled"), "false")
+                self.assertEqual(get_text(camera.xml, "ImageFlip/ImageFlipStyle"), "UPDOWN")
+                self.assertNotIn(">%s<" % value, camera.puts[-1][1])
+
+    def test_a_setting_built_by_hand_never_writes_the_added_off(self):
+        """Not from _merge_enabled_mode: from a consumer or a cache."""
+        style = ImageSetting(
+            path="ImageFlip/ImageFlipStyle",
+            type=ImageSettingType.SELECT,
+            options=["OFF", "LEFTRIGHT", "UPDOWN", "CENTER"],
+            linked_enabled_path="ImageFlip/enabled",
+            off_value="OFF",
+        )
+        self.assertFalse(style.off_value_written)
+        camera = FakeCamera(VALUES.replace(self.FLIP_OFF, self.FLIP_ON))
+        result = client_for(camera).set_image_linked_setting(style, "OFF")
+        self.assertTrue(result.success)
+        self.assertEqual(get_text(camera.xml, "ImageFlip/enabled"), "false")
+        self.assertNotIn(">OFF<", camera.puts[-1][1])
+
+
+class TestLinkedOffValue(unittest.TestCase):
+    """The device's own off option is written in its own spelling."""
+
+    def setUp(self):
+        self.blc = {
+            s.path: s for s in parse_image_capabilities(CAPS, VALUES.encode())
+        }["BLC/BLCMode"]
+
+    def test_close_in_any_letter_case(self):
+        for value in ("close", "Close", "CLOSE"):
+            with self.subTest(value=value):
+                camera = FakeCamera()
+                result = client_for(camera).set_image_linked_setting(self.blc, value)
+                self.assertTrue(result.success)
+                self.assertEqual(get_text(camera.xml, "BLC/enabled"), "false")
+                self.assertEqual(get_text(camera.xml, "BLC/BLCMode"), "CLOSE")
+
+    def test_a_setting_built_by_hand_writes_the_device_off_option(self):
+        blc = ImageSetting(
+            path="BLC/BLCMode",
+            type=ImageSettingType.SELECT,
+            options=["CLOSE", "UP", "AUTO"],
+            linked_enabled_path="BLC/enabled",
+            off_value="CLOSE",
+        )
+        self.assertTrue(blc.off_value_written)
+        camera = FakeCamera()
+        result = client_for(camera).set_image_linked_setting(blc, "CLOSE")
+        self.assertTrue(result.success)
+        self.assertEqual(get_text(camera.xml, "BLC/BLCMode"), "CLOSE")
+
 
 HTML_ERROR_PAGE = b"<html><head><title>401</title></head><body>Unauthorized</body></html>"
 

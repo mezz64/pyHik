@@ -149,7 +149,7 @@ Some settings inherently conflict with one another (e.g. enabling WDR while BLC 
 
 #### Linked Selects
 
-* A feature with an `enabled` flag and a mode is reported as one select that sets both (`linked_enabled_path`), with an off option (`off_value`): BLC mode (`CLOSE`), and image flip (`ImageFlip/ImageFlipStyle`). The flip direction has no off option on the device, which omits it while flip is off and refuses flip on without it, so pyhik adds `OFF` (`off_value_written` is false: choosing it writes only the flag).
+* A feature with an `enabled` flag and a mode is reported as one select that sets both (`linked_enabled_path`), with an off option (`off_value`): BLC mode (`CLOSE`), and image flip (`ImageFlip/ImageFlipStyle`). The flip direction has no off option on the device, which omits it while flip is off and refuses flip on without it, so pyhik adds `OFF` (`off_value_written` is false: choosing it writes only the flag). The off option is matched in any letter case, and only the device's own (`CLOSE`) is written to the mode element.
 
 #### Fallback Handling (Sub-Endpoints)
 

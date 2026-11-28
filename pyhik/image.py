@@ -60,10 +60,8 @@ class ImageSetting:
             flag (e.g. ``BLC/BLCMode`` -> ``BLC/enabled``), the path of that
             flag. The separate switch for it is not reported.
         off_value: For a linked select, the option that means "disabled".
-        off_value_written: Whether choosing ``off_value`` also writes it to
-            the select's own element. False when the device has no such
-            option and pyhik added it, as for ``ImageFlip/ImageFlipStyle``:
-            only the flag is written then.
+            The device's own off option (``CLOSE``), or :data:`ADDED_OFF_VALUE`
+            when the device has none, as for ``ImageFlip/ImageFlipStyle``.
     """
 
     path: str
@@ -74,7 +72,17 @@ class ImageSetting:
     value: Optional[str] = None
     linked_enabled_path: Optional[str] = None
     off_value: Optional[str] = None
-    off_value_written: bool = True
+
+    @property
+    def off_value_written(self) -> bool:
+        """Whether choosing ``off_value`` also writes it to the select's element.
+
+        Only the device's own off option is written. Worked out from the value
+        rather than stored, so that a setting built any other way (by a
+        consumer, from a cache or in a test) never writes the ``OFF`` that
+        pyhik added, which the device would refuse.
+        """
+        return self.off_value is not None and _is_off(self.off_value)
 
 
 def _strip_ns(tag: str) -> str:
@@ -251,7 +259,6 @@ def _merge_enabled_mode(
         if off is None:
             off = ADDED_OFF_VALUE
             select.options.insert(0, off)
-            select.off_value_written = False
         select.linked_enabled_path = switch.path
         select.off_value = off
         if have_values and current.get(switch.path, "").lower() != "true":

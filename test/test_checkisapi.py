@@ -481,8 +481,9 @@ class TestWriteOnADevice(DeviceTest):
     def test_the_suggested_paths_can_be_changed(self):
         self.write(None)
         self.assertEqual(self.lines[-2:], [
-            "   to try a switch too: --write --path ImageFlip/enabled | Exposure/OverexposeSuppress/enabled | HLC/enabled",
-            "   to try a select too: --write --path WDR/mode | BLC/BLCMode | IrcutFilter/IrcutFilterType",
+            # Image flip is a select: its direction together with its flag.
+            "   to try a switch too: --write --path Exposure/OverexposeSuppress/enabled | HLC/enabled | corridor/enabled",
+            "   to try a select too: --write --path ImageFlip/ImageFlipStyle | WDR/mode | BLC/BLCMode",
         ])
 
     def test_a_restore_the_device_accepts_but_does_not_apply_is_reported(self):
