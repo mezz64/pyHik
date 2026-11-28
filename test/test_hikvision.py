@@ -1097,7 +1097,9 @@ class StreamCredentialsTestCase(unittest.TestCase):
         camera.hik_request_stream.get.return_value = self.refused()
         callback = MagicMock()
         camera.add_update_callback(callback, "sensor")
-        kill_event = killed_after(1)
+        kill_event = MagicMock()
+        kill_event.is_set.return_value = False
+        kill_event.wait.side_effect = [False] * 3 + [True]
 
         camera.alert_stream(threading.Event(), kill_event)
 
@@ -1106,8 +1108,12 @@ class StreamCredentialsTestCase(unittest.TestCase):
         self.assertFalse(camera.stream_connected)
         # Told once, even though the stream was never connected.
         callback.assert_called_once_with("sensor")
-        # The wait after the second refusal is the long one.
-        kill_event.wait.assert_called_with(STREAM_AUTH_RETRY_INTERVAL)
+        # The usual short wait after each refusal, then the backoff: the long
+        # one after the second refusal.
+        self.assertEqual(
+            [c.args for c in kill_event.wait.call_args_list],
+            [(5,), (5,), (5,), (STREAM_AUTH_RETRY_INTERVAL,)],
+        )
 
     def test_the_stream_is_not_given_up(self):
         """A locked account opens again by itself, and a password that is put
@@ -1119,15 +1125,15 @@ class StreamCredentialsTestCase(unittest.TestCase):
         camera.add_update_callback(callback, "sensor")
         kill_event = MagicMock()
         kill_event.is_set.return_value = False
-        # two short waits after the first refusal, then the long ones
-        kill_event.wait.side_effect = [False, False, False, False, True]
+        # two waits after each refusal: the short one, then the backoff
+        kill_event.wait.side_effect = [False] * 7 + [True]
 
         camera.alert_stream(threading.Event(), kill_event)
 
         self.assertEqual(camera.hik_request_stream.get.call_count, 4)
         self.assertEqual(
-            [c.args for c in kill_event.wait.call_args_list[2:]],
-            [(STREAM_AUTH_RETRY_INTERVAL,)] * 3,
+            [c.args for c in kill_event.wait.call_args_list],
+            [(5,), (5,)] + [(5,), (STREAM_AUTH_RETRY_INTERVAL,)] * 3,
         )
         self.assertTrue(camera.stream_auth_failed)
         # Told when it began, not at every attempt.
@@ -1198,6 +1204,91 @@ class StreamCredentialsTestCase(unittest.TestCase):
         # Once for the first refusal ending the connection, once for the second
         # one, which is when the flag is set.
         self.assertEqual(callback.call_count, 2)
+
+    def test_a_refusal_gets_the_same_cleanup_as_any_failure(self):
+        """An event still active when the refusals begin is ended, and the
+        stream session is reset between attempts."""
+        camera = make_camera()
+        camera.hik_request_stream = MagicMock()
+        camera.hik_request_stream.get.return_value = self.refused()
+        long_ago = datetime.datetime.now() - datetime.timedelta(minutes=1)
+        camera.update_attributes("Motion", 1, [True, 1, 0, long_ago, None])
+        self.assertTrue(camera.fetch_attributes("Motion", 1)[0])
+        camera.watchdog = MagicMock()
+        kill_event = MagicMock()
+        kill_event.is_set.return_value = False
+        kill_event.wait.side_effect = [False] * 3 + [True]
+
+        camera.alert_stream(threading.Event(), kill_event)
+
+        self.assertTrue(camera.stream_auth_failed)
+        self.assertFalse(camera.fetch_attributes("Motion", 1)[0])
+        # Once after each refusal, and once when the thread stops.
+        self.assertEqual(camera.hik_request_stream.close.call_count, 3)
+        camera.watchdog.stop.assert_called()
+
+    def test_another_failure_clears_the_flag(self):
+        """Once the password is fixed, a device that is then offline is not
+        reported as refusing the credentials."""
+        camera = make_camera()
+        camera.hik_request_stream = MagicMock()
+        camera.hik_request_stream.get.side_effect = [
+            self.refused(), self.refused(),
+            requests.exceptions.ConnectTimeout("timed out"),
+            MagicMock(status_code=503)]
+        seen = []
+        camera.add_update_callback(
+            lambda msg: seen.append(camera.stream_auth_failed), "sensor")
+        kill_event = MagicMock()
+        kill_event.is_set.return_value = False
+        kill_event.wait.side_effect = [False] * 7 + [True]
+
+        camera.alert_stream(threading.Event(), kill_event)
+
+        self.assertFalse(camera.stream_auth_failed)
+        # Told when it was set, and when it was cleared; not again after that.
+        self.assertEqual(seen, [True, False])
+        # Back at the usual pace once cleared.
+        self.assertEqual(
+            [c.args for c in kill_event.wait.call_args_list[4:]],
+            [(5,), (15,), (5,), (20,)],
+        )
+
+    def test_a_refusal_after_another_failure_sets_it_again(self):
+        """The refusals are counted until the stream connects: a failure in
+        between does not bring back attempts at the usual pace."""
+        camera = make_camera()
+        camera.hik_request_stream = MagicMock()
+        camera.hik_request_stream.get.side_effect = [
+            self.refused(), self.refused(),
+            requests.exceptions.ConnectTimeout("timed out"), self.refused()]
+        kill_event = MagicMock()
+        kill_event.is_set.return_value = False
+        kill_event.wait.side_effect = [False] * 7 + [True]
+
+        camera.alert_stream(threading.Event(), kill_event)
+
+        self.assertTrue(camera.stream_auth_failed)
+        kill_event.wait.assert_called_with(STREAM_AUTH_RETRY_INTERVAL)
+
+    def test_the_404_is_closed_before_the_alternate_url(self):
+        """A streamed response holds its pooled connection until it is
+        closed."""
+        camera = make_camera()
+        camera.hik_request_stream = MagicMock()
+        not_found = MagicMock(status_code=requests.codes.not_found)
+        connected = MagicMock(status_code=requests.codes.ok,
+                              iter_lines=lambda: iter([]))
+        camera.hik_request_stream.get.side_effect = [
+            not_found, connected,
+            requests.exceptions.ConnectionError("no route to host")]
+
+        camera.alert_stream(threading.Event(), killed_after(0))
+
+        not_found.close.assert_called_once()
+        self.assertTrue(
+            camera.hik_request_stream.get.call_args_list[1].args[0].endswith(
+                "/Event/notification/alertStream"))
 
     def test_other_failures_never_set_the_flag(self):
         camera = make_camera()
