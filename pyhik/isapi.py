@@ -88,6 +88,16 @@ class ISAPIError(Exception):
 
     ``status_code`` and ``sub_status`` carry the HTTP status and the device's
     ``subStatusCode`` (e.g. ``notSupport``) when the error came from a response.
+
+    ``also_changed`` is only filled in by the image setting methods that resolve
+    conflicts (:meth:`ISAPIClient.set_image_setting` and
+    :meth:`ISAPIClient.set_image_linked_setting`). It holds the settings that were
+    switched off to make room when a later request failed, as
+    ``{path: new value}``, the same as ``ImageWriteResult.also_changed``. The
+    device is in that state whether or not the caller knows about it. It also
+    holds the settings of a switch-off request that raised itself, a timeout for
+    example: the device may have applied it. Any other exception raised once one
+    is listed is raised as an ``ISAPIError``, so that the list is not lost.
     """
 
     def __init__(
@@ -99,6 +109,7 @@ class ISAPIError(Exception):
         super().__init__(message)
         self.status_code = status_code
         self.sub_status = sub_status or None
+        self.also_changed: Dict[str, str] = {}
 
 
 class ISAPIConnectionError(ISAPIError):
@@ -1305,52 +1316,70 @@ class ISAPIClient:
         channel: Union[int, str],
         proxy: bool,
     ) -> ImageWriteResult:
-        result = attempt()
         also_changed: Dict[str, str] = {}
 
         def finish(final: ImageWriteResult) -> ImageWriteResult:
             return replace(final, also_changed=dict(also_changed)) if also_changed else final
 
-        for _ in range(IMAGE_CONFLICT_RETRIES):
-            if result.success:
-                return finish(result)
-            resolution = conflict_resolution(result.sub_status, path)
-            if resolution is None:
-                _LOGGER.warning(
-                    "Setting %s failed: %s", path, result.error_description
-                )
-                return finish(result)
-            _LOGGER.info(
-                "Conflict (%s) setting %s: switching off %s first",
-                result.sub_status, path, resolution,
-            )
-            # The device checks conflicts against its current state, so the
-            # blockers must be switched off in their own PUT before retrying.
-            # Blockers that are absent or already off are left out of it, and
-            # the document's own spelling of each path is used.
-            current = {
-                key.lower(): (key, value)
-                for key, value in parse_image_values(
-                    self._read_image_xml(self._image_endpoint(channel, proxy))
-                ).items()
-            }
-            blockers: Dict[str, str] = {}
-            for blocker, value in resolution.items():
-                found = current.get(blocker.lower())
-                if found is not None and found[1].lower() != value.lower():
-                    blockers[found[0]] = value
-            if not blockers:
-                # Nothing left to switch off, so retrying would fail the same way.
-                _LOGGER.warning("Setting %s failed: %s", path, result.error_description)
-                return finish(result)
-            prerequisite = self.put_image_settings(blockers, channel, proxy)
-            if not prerequisite.success:
-                return finish(prerequisite)
-            also_changed.update(blockers)
+        try:
             result = attempt()
-        if not result.success:
-            _LOGGER.warning("Setting %s failed: %s", path, result.error_description)
-        return finish(result)
+            for _ in range(IMAGE_CONFLICT_RETRIES):
+                if result.success:
+                    return finish(result)
+                resolution = conflict_resolution(result.sub_status, path)
+                if resolution is None:
+                    _LOGGER.warning(
+                        "Setting %s failed: %s", path, result.error_description
+                    )
+                    return finish(result)
+                _LOGGER.info(
+                    "Conflict (%s) setting %s: switching off %s first",
+                    result.sub_status, path, resolution,
+                )
+                # The device checks conflicts against its current state, so the
+                # blockers must be switched off in their own PUT before retrying.
+                # Blockers that are absent or already off are left out of it, and
+                # the document's own spelling of each path is used.
+                current = {
+                    key.lower(): (key, value)
+                    for key, value in self.get_image_values(channel, proxy).items()
+                }
+                blockers: Dict[str, str] = {}
+                for blocker, value in resolution.items():
+                    found = current.get(blocker.lower())
+                    if found is not None and found[1].lower() != value.lower():
+                        blockers[found[0]] = value
+                if not blockers:
+                    # Nothing left to switch off, so retrying would fail the same way.
+                    _LOGGER.warning("Setting %s failed: %s", path, result.error_description)
+                    return finish(result)
+                # Recorded before the PUT is sent: if it raises, a timeout for
+                # example, the device may have applied it anyway.
+                before = dict(also_changed)
+                also_changed.update(blockers)
+                prerequisite = self.put_image_settings(blockers, channel, proxy)
+                if not prerequisite.success:
+                    # The device answered that it did not switch them off.
+                    also_changed.clear()
+                    also_changed.update(before)
+                    return finish(prerequisite)
+                result = attempt()
+            if not result.success:
+                _LOGGER.warning("Setting %s failed: %s", path, result.error_description)
+            return finish(result)
+        except ISAPIError as err:
+            # A blocker may already be off when a later request fails, so the
+            # caller needs to know, or the device and the caller disagree.
+            err.also_changed = dict(also_changed)
+            raise
+        except Exception as err:
+            if not also_changed:
+                raise
+            # Any other error, from parsing for example, as an ISAPIError, so
+            # that the caller learns what was switched off all the same.
+            wrapped = ISAPIError(f"Setting {path} failed: {err!r}")
+            wrapped.also_changed = dict(also_changed)
+            raise wrapped from err
 
     def set_image_setting(
         self,
@@ -1365,7 +1394,10 @@ class ISAPIClient:
         way (e.g. enabling WDR while BLC or HLC is on), the blocker is
         switched off first and the change is retried. Check
         ``result.success``; connection, read and authentication (401)
-        errors raise as in :meth:`put_image_settings`.
+        errors raise as in :meth:`put_image_settings`. If one is raised after a
+        blocker was switched off, or by the request switching it off, the
+        error's ``also_changed`` lists it, and any other exception is then raised
+        as an :class:`ISAPIError` (see :class:`ISAPIError`).
         """
         return self._with_image_conflict_resolution(
             lambda: self.put_image_settings({path: value}, channel, proxy),
