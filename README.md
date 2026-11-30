@@ -149,6 +149,10 @@ Some settings inherently conflict with one another (e.g. enabling WDR while BLC 
 * If a request fails after that, the error raised has the same list in its `also_changed` attribute. It also lists the settings of a switch-off request that failed without an answer (a timeout for example), since the device may have applied it. Any other exception raised once a setting is listed is raised as an `ISAPIError`, so that the list is not lost.
 * `ImageWriteResult.error_description` explains any conflicts that could not be resolved.
 
+#### Linked Selects
+
+* A feature with an `enabled` flag and a mode is reported as one select that sets both (`linked_enabled_path`), with an off option (`off_value`): BLC mode (`CLOSE`), and image flip (`ImageFlip/ImageFlipStyle`). The flip direction has no off option on the device, which omits it while flip is off and refuses flip on without it, so pyhik adds `OFF` (`off_value_written` is false: choosing it writes only the flag). The off option is matched in any letter case, and only the device's own (`CLOSE`) is written to the mode element.
+
 #### Fallback Handling (Sub-Endpoints)
 
 * **`notSupport` Handling:** If a camera rejects writes to the full document with a `notSupport` error, the system automatically attempts to use per-feature sub-endpoints (example `/ISAPI/Image/channels/1/Shutter`).

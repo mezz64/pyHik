@@ -1416,18 +1416,20 @@ class ISAPIClient:
         """Set a select that also controls an ``enabled`` flag (e.g. BLC mode).
 
         ``setting`` is an :class:`ImageSetting` from :meth:`get_image_settings`.
-        Choosing its ``off_value`` disables the feature; any other option
-        enables it with that mode, resolving conflicts as in
+        Choosing its ``off_value``, in any letter case, disables the feature;
+        any other option enables it with that mode, resolving conflicts as in
         :meth:`set_image_setting`. A setting that is not linked is written
         like :meth:`set_image_setting`.
         """
         enabled_path = setting.linked_enabled_path
         if enabled_path is None:
             return self.set_image_setting(setting.path, value, channel, proxy)
-        if value == setting.off_value:
-            return self.put_image_settings(
-                {enabled_path: "false", setting.path: value}, channel, proxy
-            )
+        if setting.off_value is not None and value.lower() == setting.off_value.lower():
+            changes = {enabled_path: "false"}
+            if setting.off_value_written:
+                # In the device's own spelling.
+                changes[setting.path] = setting.off_value
+            return self.put_image_settings(changes, channel, proxy)
         return self._with_image_conflict_resolution(
             lambda: self.put_image_setting_with_enable(
                 enabled_path, setting.path, value, channel, proxy
