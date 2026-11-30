@@ -37,7 +37,9 @@ from pyhik.watchdog import Watchdog
 from pyhik.constants import (
     DEFAULT_PORT, DEFAULT_RTSP_PORT, DEFAULT_HEADERS, XML_NAMESPACE, SENSOR_MAP,
     CAM_DEVICE, NVR_DEVICE, CONNECT_TIMEOUT, READ_TIMEOUT, SNAPSHOT_TIMEOUT,
-    RECORDING_SEARCH_TIMEOUT, DOWNLOAD_TIMEOUT, CHANNEL_NAMES, ID_TYPES,
+    RECORDING_SEARCH_TIMEOUT, DOWNLOAD_TIMEOUT, STREAM_AUTH_FAILURES,
+    STREAM_AUTH_RETRY_INTERVAL,
+    CHANNEL_NAMES, ID_TYPES,
     VALID_NOTIFICATION_METHODS, TRIGGERS_CAP_SUFFIX, TRIGGERS_CAP_EVENTS,
     __version__)
 
@@ -55,6 +57,10 @@ _BROKEN_ALERT_STREAM_DEVICES = [
 
 # Characters of an eventType-less alert packet written to the debug log.
 UNTYPED_PACKET_LOG_LIMIT = 1000
+
+
+class _StreamCredentialsRefused(Exception):
+    """The device answered the event stream with a 401."""
 
 
 @dataclass
@@ -131,6 +137,11 @@ class HikCamera(object):
         # True if the device answered but rejected the credentials, so that a
         # missing device ID can be told apart from an unreachable device.
         self.auth_failed = False
+        # True while the device refuses the credentials for the event stream,
+        # after two refusals without a connection in between. The stream then
+        # tries again only every STREAM_AUTH_RETRY_INTERVAL seconds, because
+        # attempts at the usual pace with a rejected password can lock the account.
+        self.stream_auth_failed = False
         self.device_type = None
         self.device_model = ''
         self.firmware_version = ''
@@ -213,8 +224,14 @@ class HikCamera(object):
         self._stream_connected = connected
         _LOGGING.info('%s event stream %s', self.name,
                       'connected' if connected else 'disconnected')
-        # Notify every registered callback, so a consumer can mark all of its
-        # sensors unavailable while the device is unreachable.
+        self._notify_all_callbacks()
+
+    def _notify_all_callbacks(self):
+        """Call every registered callback with the sensor it was added for.
+
+        Used for changes that concern the whole device, so that a consumer can
+        mark all of its sensors unavailable while the device is unreachable.
+        """
         for callback, sensor in list(self._updateCallbacks):
             callback(sensor)
 
@@ -826,6 +843,7 @@ class HikCamera(object):
         start_event = False
         parse_string = ""
         fail_count = 0
+        auth_failures = 0
 
         url = '%s/ISAPI/Event/notification/alertStream' % self.root_url
 
@@ -837,17 +855,26 @@ class HikCamera(object):
                                                      timeout=(CONNECT_TIMEOUT,
                                                               READ_TIMEOUT))
                 if stream.status_code == requests.codes.not_found:
-                    # Try alternate URL for stream
+                    # Try alternate URL for stream. The 404 is closed first: a
+                    # streamed response holds its pooled connection until then.
+                    stream.close()
                     url = '%s/Event/notification/alertStream' % self.root_url
                     stream = self.hik_request_stream.get(url, stream=True,
                                                          timeout=(CONNECT_TIMEOUT,
                                                                   READ_TIMEOUT))
 
+                if stream.status_code == requests.codes.unauthorized:
+                    stream.close()
+                    raise _StreamCredentialsRefused(
+                        'The device rejected the credentials.')
                 if stream.status_code != requests.codes.ok:
                     raise ValueError('Connection unsucessful.')
                 else:
                     _LOGGING.debug('%s Connection Successful.', self.name)
                     fail_count = 0
+                    auth_failures = 0
+                    # Before the callbacks are called, so that they see it.
+                    self.stream_auth_failed = False
                     self._set_stream_connected(True)
                     self.watchdog.start()
 
@@ -899,18 +926,47 @@ class HikCamera(object):
             # covers read timeouts, which is how a silently dropped connection
             # surfaces. Anything not caught here kills the stream thread and
             # events stop for good until the integration is reloaded.
-            except (ValueError,
+            # A 401 goes through here too, so that it gets the same cleanup
+            # as any other failure; only its backoff differs.
+            except (_StreamCredentialsRefused, ValueError,
                     requests.exceptions.RequestException) as err:
                 fail_count += 1
                 watchdog_reset = reset_event.is_set()
                 reset_event.clear()
+                if isinstance(err, _StreamCredentialsRefused):
+                    auth_failures += 1
+                refused = auth_failures >= STREAM_AUTH_FAILURES and isinstance(
+                    err, _StreamCredentialsRefused)
+                # The flag says why the stream is down now: any other failure,
+                # such as an offline device, clears it. Set before the stream
+                # is reported down, so that the callbacks see it.
+                auth_flag_changed = refused != self.stream_auth_failed
+                self.stream_auth_failed = refused
+                if refused:
+                    # The device refuses the credentials. More attempts at the
+                    # usual pace can lock the account, so slow down and let the
+                    # consumer know. The stream is not given up: a locked
+                    # account opens again by itself, and a password that is put
+                    # back works again.
+                    backoff = STREAM_AUTH_RETRY_INTERVAL
+                    if auth_flag_changed:
+                        _LOGGING.error(
+                            '%s rejected the credentials for the event '
+                            'stream. Trying again every %d minutes.',
+                            self.name, STREAM_AUTH_RETRY_INTERVAL // 60)
+                else:
+                    backoff = fail_count * 5
                 # A watchdog reset is routine maintenance on a quiet stream,
                 # so only report the stream as down once the reconnect also
                 # fails, or when the failure came from the connection itself.
-                if not watchdog_reset or fail_count > 1:
+                if ((not watchdog_reset or fail_count > 1)
+                        and self._stream_connected):
                     self._set_stream_connected(False)
+                elif auth_flag_changed:
+                    # Already reported down: tell the consumer the reason changed.
+                    self._notify_all_callbacks()
                 _LOGGING.warning('%s Connection Failed (count=%d). Waiting %ss. Err: %s',
-                                 self.name, fail_count, (fail_count * 5) + 5, err)
+                                 self.name, fail_count, backoff + 5, err)
                 parse_string = ""
                 self.watchdog.stop()
                 self.hik_request_stream.close()
@@ -922,7 +978,7 @@ class HikCamera(object):
                 if kill_event.wait(5):
                     break
                 self.update_stale()
-                if kill_event.wait(fail_count * 5):
+                if kill_event.wait(backoff):
                     break
 
         _LOGGING.debug('Stopping event stream thread for %s', self.name)
