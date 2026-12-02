@@ -162,6 +162,20 @@ def parse_sub_status(content: Union[str, bytes]) -> str:
     return ""
 
 
+def _is_response_status(content: bytes) -> bool:
+    """Whether a body is a ``ResponseStatus`` document (any namespace)."""
+    try:
+        root = ET.fromstring(content.strip())
+    except ET.ParseError:
+        return False
+    return root.tag.rsplit("}", 1)[-1].lower() == "responsestatus"
+
+
+def _is_true(flag: ET.Element) -> bool:
+    """Read a true/false flag: ``true`` in any case, around spaces, is on."""
+    return (flag.text or "").strip().lower() == "true"
+
+
 @dataclass
 class StorageDevice:
     """Storage device information."""
@@ -858,7 +872,8 @@ class ISAPIClient:
         """Set event detection enabled state.
 
         Like :meth:`set_detection_enabled`, but raises :class:`ISAPIError`
-        when the device refuses the change.
+        when the device refuses the change. A 401, or a 403 for lack of
+        permission, raises :class:`ISAPIAuthError`, to the read or the write.
         """
         if event_type not in EVENT_ENDPOINTS:
             raise ISAPIError(f"Unknown event type: {event_type}")
@@ -882,9 +897,9 @@ class ISAPIClient:
         # The ID is one path segment, whatever the caller passes.
         return template.format(channel=quote(str(channel), safe=""))
 
-    def _get_detection_xml(self, endpoint: str) -> str:
-        """GET a detection document; one the device does not have is not
-        supported, even when it answers 403."""
+    def _get_supported_xml(self, endpoint: str) -> str:
+        """GET a document; one the device does not have is not supported, even
+        when it answers 403."""
         response = self.request_raw("GET", endpoint)
         self._raise_if_unauthorized(response)
         status = response.status_code
@@ -902,7 +917,68 @@ class ISAPIClient:
         try:
             return response.content.decode("utf-8")
         except UnicodeDecodeError as err:
-            raise ISAPIError(f"Invalid detection XML: {err}") from err
+            raise ISAPIError(f"Invalid XML from {endpoint}: {err}") from err
+
+    def _get_supported_root(self, endpoint: str) -> ET.Element:
+        """GET and parse a document, as :meth:`_get_supported_xml` gets it."""
+        try:
+            return ET.fromstring(self._get_supported_xml(endpoint).encode("utf-8"))
+        except ET.ParseError as err:
+            raise ISAPIError(f"Invalid XML from {endpoint}: {err}") from err
+
+    def _read_flag(self, endpoint: str, path: str) -> bool:
+        """Return whether a true/false flag of a document is true."""
+        flag = find_by_path(self._get_supported_root(endpoint), path)
+        if flag is None:
+            raise ISAPIError(f"No {path} in {endpoint}")
+        return _is_true(flag)
+
+    def _write_flag(self, endpoint: str, path: str, enabled: bool) -> ImageWriteResult:
+        """Set a true/false flag of a document, and send the rest back as read.
+
+        The flag is read as :meth:`_read_flag` reads it, and nothing is sent
+        when it is already so (``TRUE`` is on). A document without the flag
+        gives ``pathNotFound``, and sends nothing. The write is checked as
+        :meth:`_put_supported_xml` checks it.
+        """
+        original = self._get_supported_xml(endpoint)
+        try:
+            flag = find_by_path(ET.fromstring(original.encode("utf-8")), path)
+            if flag is None:
+                return ImageWriteResult(False, 0, "pathNotFound")
+            if _is_true(flag) == enabled:
+                return ImageWriteResult(True, 200, "ok")
+            edited, missing = apply_image_changes(
+                original, {path: "true" if enabled else "false"}
+            )
+        except ET.ParseError as err:
+            raise ISAPIError(f"Invalid XML from {endpoint}: {err}") from err
+        if missing:
+            return ImageWriteResult(False, 0, "pathNotFound")
+        return self._put_supported_xml(endpoint, edited)
+
+    def _put_supported_xml(self, endpoint: str, xml: str) -> ImageWriteResult:
+        """PUT a document, and tell how the device took it.
+
+        A 2xx is a success unless its body is a ``ResponseStatus`` that says
+        otherwise: devices answer an empty body, a ``ResponseStatus``, or
+        another document. A 401, or a 403 other than ``notSupport`` or
+        ``invalidOperation``, raises :class:`ISAPIAuthError`, as for the read.
+        Any other refusal gives its result.
+        """
+        response = self.request_raw("PUT", endpoint, body=xml)
+        self._raise_if_unauthorized(response)
+        status = response.status_code
+        if 200 <= status < 300:
+            if not _is_response_status(response.content):
+                return ImageWriteResult(True, status, "ok")
+            return replace(
+                parse_response_status(response.content, 200), status_code=status
+            )
+        sub_status = parse_sub_status(response.content)
+        if status == 403 and sub_status not in _NOT_SUPPORTED_SUB_STATUSES:
+            raise ISAPIAuthError("Insufficient permissions", status, sub_status)
+        return parse_response_status(response.content, status)
 
     def get_detection_enabled(
         self, detection: str, channel: Union[int, str] = 1
@@ -922,15 +998,7 @@ class ISAPIClient:
             ISAPIError: Other errors, a document that is not XML, or one
                 without the flag.
         """
-        endpoint = self._detection_endpoint(detection, channel)
-        xml = self._get_detection_xml(endpoint)
-        try:
-            flag = find_by_path(ET.fromstring(xml.encode("utf-8")), "enabled")
-        except ET.ParseError as err:
-            raise ISAPIError(f"Invalid detection XML: {err}") from err
-        if flag is None:
-            raise ISAPIError(f"No enabled flag in {endpoint}")
-        return (flag.text or "").strip().lower() == "true"
+        return self._read_flag(self._detection_endpoint(detection, channel), "enabled")
 
     def set_detection_enabled(
         self, detection: str, enabled: bool, channel: Union[int, str] = 1
@@ -939,30 +1007,26 @@ class ISAPIClient:
 
         Reads the document and sends it back with only the flag right below
         its root changed: the regions, lines and other settings in it are
-        kept byte for byte. Nothing is sent when it is already so. A document
-        without the flag gives ``pathNotFound``, and sends nothing.
+        kept byte for byte. Nothing is sent when it is already so, read as
+        :meth:`get_detection_enabled` reads it. A document without the flag
+        gives ``pathNotFound``, and sends nothing.
+
+        A 2xx is a success, unless its body is a ``ResponseStatus`` that says
+        otherwise. Any other refusal of the write, ``notSupport`` too, gives
+        ``success`` False with the device's sub status.
 
         Raises:
             ValueError: Unknown detection.
             ISAPIConnectionError: Connection failed.
-            ISAPIAuthError: 401 to the read or the write, or the read refused
-                for lack of permission.
+            ISAPIAuthError: 401, or a 403 other than ``notSupport`` or
+                ``invalidOperation`` (not permitted), to the read or the
+                write.
             ISAPINotSupportedError: The device does not have it.
             ISAPIError: The document could not be read or parsed.
         """
-        endpoint = self._detection_endpoint(detection, channel)
-        original = self._get_detection_xml(endpoint)
-        try:
-            edited, missing = apply_image_changes(
-                original, {"enabled": "true" if enabled else "false"}
-            )
-        except ET.ParseError as err:
-            raise ISAPIError(f"Invalid detection XML: {err}") from err
-        if missing:
-            return ImageWriteResult(False, 0, "pathNotFound")
-        if edited == original:
-            return ImageWriteResult(True, 200, "ok")
-        return self._put_image_xml(endpoint, edited)
+        return self._write_flag(
+            self._detection_endpoint(detection, channel), "enabled", enabled
+        )
 
     def get_snapshot(
         self,
