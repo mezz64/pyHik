@@ -535,6 +535,88 @@ class TestISAPIClientRawRequest(unittest.TestCase):
         self.assertEqual(self.client._session.request.call_args[1]["params"], {"a": 1})
 
 
+class TestDeviceInfoAskedOnce(unittest.TestCase):
+    """get_device_info() keeps the answer, and a device that does not have it."""
+
+    INFO = (
+        '<DeviceInfo version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">'
+        "<model>DS-2CD2385G1-I</model><deviceType>IPCamera</deviceType></DeviceInfo>"
+    )
+
+    def client(self, *answers):
+        client = ISAPIClient(host="192.168.1.100")
+        client._auth = MagicMock()
+        client._session = MagicMock()
+        responses = []
+        for status, text in answers:
+            response = MagicMock(status_code=status, text=text, headers={"content-type": "application/xml"})
+            responses.append(response)
+        client._session.get.side_effect = responses
+        return client
+
+    def test_the_answer_is_kept(self):
+        client = self.client((200, self.INFO))
+        self.assertEqual(client.get_device_model(), "DS-2CD2385G1-I")
+        self.assertEqual(client.get_device_type(), "IPCamera")
+        self.assertEqual(client.get_firmware_version(), "")
+        self.assertEqual(client._session.get.call_count, 1)
+
+    def test_an_empty_answer_is_kept(self):
+        for text in ("<DeviceInfo/>", "<Other/>", "not xml"):
+            with self.subTest(text=text):
+                client = self.client((200, text))
+                self.assertEqual(client.get_device_info(), {})
+                self.assertEqual(client.get_device_model(), "")
+                self.assertEqual(client._session.get.call_count, 1)
+
+    def test_a_device_without_it_is_asked_once(self):
+        client = self.client((404, ""))
+        for _ in range(3):
+            with self.assertRaises(ISAPINotFoundError) as raised:
+                client.get_device_model()
+            self.assertEqual(raised.exception.status_code, 404)
+        self.assertEqual(client._session.get.call_count, 1)
+
+    def test_other_errors_are_asked_again(self):
+        for status, error in ((401, ISAPIAuthError), (403, ISAPIAuthError), (503, ISAPIError)):
+            with self.subTest(status=status):
+                client = self.client((status, ""), (200, self.INFO))
+                with self.assertRaises(error) as raised:
+                    client.get_device_info()
+                self.assertEqual(raised.exception.status_code, status)
+                self.assertNotIsInstance(raised.exception, ISAPINotFoundError)
+                self.assertEqual(client.get_device_model(), "DS-2CD2385G1-I")
+                self.assertEqual(client._session.get.call_count, 2)
+
+    def test_a_connection_error_is_asked_again(self):
+        client = ISAPIClient(host="192.168.1.100")
+        client._auth = MagicMock()
+        client._session = MagicMock()
+        client._session.get.side_effect = [
+            requests.exceptions.ConnectionError("down"),
+            MagicMock(status_code=200, text=self.INFO, headers={}),
+        ]
+        with self.assertRaises(ISAPIConnectionError):
+            client.get_device_info()
+        self.assertEqual(client.get_device_model(), "DS-2CD2385G1-I")
+
+
+class TestRequestErrorStatus(unittest.TestCase):
+    """request() gives the HTTP status with its errors, so a 401 can be told from a 403."""
+
+    def test_status(self):
+        for status, error in ((401, ISAPIAuthError), (403, ISAPIAuthError), (404, ISAPINotFoundError),
+                              (500, ISAPIError)):
+            with self.subTest(status=status):
+                client = ISAPIClient(host="192.168.1.100")
+                client._auth = MagicMock()
+                client._session = MagicMock()
+                client._session.get.return_value = MagicMock(status_code=status, text="", headers={})
+                with self.assertRaises(error) as raised:
+                    client.request(HTTPMethod.GET, "/ISAPI/System/time")
+                self.assertEqual(raised.exception.status_code, status)
+
+
 class TestParseSubStatus(unittest.TestCase):
     """parse_sub_status() reads the subStatusCode of any ISAPI ResponseStatus body."""
 

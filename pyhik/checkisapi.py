@@ -10,8 +10,10 @@ Run it with the pyhik you want to check installed:
     python -m pyhik checkisapi                  # read-only, always safe
 
 The host, port, user name, HTTPS and certificate check can also be given as --host, --port,
---username, --ssl and --no-verify, which win over the environment variables. The password is
-only read from the environment.
+--username, --ssl or --no-ssl, and --verify or --no-verify, which win over the environment
+variables. The password is only read from the environment. The host may also be a URL such
+as http://192.168.1.100:8080: its scheme and port are then used, unless --ssl, --no-ssl or
+--port say otherwise.
 
 What to run:
 
@@ -19,7 +21,7 @@ What to run:
     python -m pyhik checkisapi --write                   # change Color/brightnessLevel by one step and put it back
     python -m pyhik checkisapi --write --path WDR/mode   # a switch is flipped, a select gets another option
     python -m pyhik checkisapi --conflicts               # WDR / HLC / BLC / defog conflict matrix
-    python -m pyhik checkisapi --bad-password            # a wrong password, tried by each client
+    python -m pyhik checkisapi --bad-password            # a wrong password, tried by each client (at least 4 failed logins)
     python -m pyhik checkisapi --all                     # all of the above
     python -m pyhik checkisapi -v                        # also show pyhik's debug log (the retries)
 
@@ -46,13 +48,17 @@ type of a camera (IPC), or does not answer the device information request, is de
 its camera image endpoints failing while the proxy endpoints work. Its attached cameras
 are then used through the proxy endpoints. --proxy and --no-proxy override the detection.
 
-Optional: CAMERA_PORT (80, or 443 with HTTPS), CAMERA_SSL=1, CAMERA_VERIFY_SSL=0.
+Optional: CAMERA_PORT (the host's, else 80, or 443 with HTTPS), CAMERA_SSL=1, CAMERA_VERIFY_SSL=0
+(1 or 0, true or false, yes or no, on or off).
 
 Everything that changes a value puts it back afterwards (even after an error), and
-the script says so when it could not. It stops at the first authentication error
-because repeated failures can lock the account. --bad-password tries a wrong password
-through each of the two clients (ISAPIClient and HikCamera); at least two failed
-logins, more if a client retries; do not use it on an account that is close to being locked.
+the script says so when it could not. It stops at the first rejected login (401)
+because repeated failures can lock the account. A refusal for lack of permission (403)
+does not count toward that: the settings are still put back, and an account that may not
+read the device information is still checked. --bad-password tries a wrong password
+through each of the two clients (ISAPIClient and HikCamera), and each of them tries
+Digest and Basic: that is at least four failed logins per run. Do not use it on an
+account that is close to being locked.
 """
 
 import argparse
@@ -60,6 +66,7 @@ import logging
 import os
 import re
 import sys
+from urllib.parse import urlparse
 
 import pyhik
 from pyhik.image import ImageSettingType
@@ -95,16 +102,58 @@ class Report:
         self.out("   overall: %s" % ("FAILED" if self.failed else "ok"))
 
 
+_TRUE = ("1", "true", "yes", "on")
+_FALSE = ("0", "false", "no", "off")
+
+
 def _flag(name, default):
-    return os.environ.get(name, str(int(default))).strip().lower() in ("1", "true", "yes")
+    """A yes/no environment variable; anything else stops the run with a message."""
+    value = os.environ.get(name, "").strip().lower()
+    if not value:
+        return default
+    if value in _TRUE:
+        return True
+    if value in _FALSE:
+        return False
+    sys.exit("%s must be 1 or 0 (or true/false, yes/no, on/off), not %r" % (name, os.environ[name]))
+
+
+def _port(value, name):
+    """A port number from 1 to 65535; anything else stops the run with a message."""
+    try:
+        port = int(str(value).strip())
+    except ValueError:
+        port = 0
+    if not 0 < port < 65536:
+        sys.exit("%s must be a port number from 1 to 65535, not %r" % (name, value))
+    return port
+
+
+def split_host(host):
+    """(host name, scheme or None, port or None) of a host given alone or as a URL.
+
+    CAMERA_HOST and --host may be 192.168.1.100, cam:8080 or http://cam:8080.
+    """
+    text = str(host).strip()
+    parsed = urlparse(text if "://" in text else "//" + text)
+    scheme = parsed.scheme.lower() or None
+    if scheme not in (None, "http", "https"):
+        sys.exit("The host must start with http:// or https://, not %r" % host)
+    try:
+        port = parsed.port
+    except ValueError:
+        sys.exit("The port in the host %r must be a number from 1 to 65535" % host)
+    name = parsed.hostname or text
+    return ("[%s]" % name if ":" in name else name), scheme, port
 
 
 def settings_from_env(password=None, host=None, port=None, username=None, ssl=None, verify_ssl=None):
     """The connection settings. What is given here wins over the environment.
 
-    ssl=True means HTTPS and verify_ssl=False means do not check the certificate; None means
-    the CAMERA_SSL / CAMERA_VERIFY_SSL variables decide. Without a port, HTTPS uses 443 and
-    HTTP 80.
+    ssl and verify_ssl are True or False to say, None to let the host's scheme (for ssl)
+    or the CAMERA_SSL / CAMERA_VERIFY_SSL variables decide. The port is the one given, else
+    the host's, else CAMERA_PORT, else 443 with HTTPS and 80 without. A wrong CAMERA_PORT,
+    CAMERA_SSL or CAMERA_VERIFY_SSL stops the run with a message.
     """
     missing = []
     if not (host or os.environ.get("CAMERA_HOST")):
@@ -114,45 +163,35 @@ def settings_from_env(password=None, host=None, port=None, username=None, ssl=No
     if missing:
         sys.exit("Set these first: " + ", ".join(missing)
                  + " (optional: CAMERA_USERNAME or --username, CAMERA_PORT or --port,"
-                 " CAMERA_SSL or --ssl, CAMERA_VERIFY_SSL or --no-verify)")
-    use_ssl = bool(ssl) or _flag("CAMERA_SSL", False)
+                 " CAMERA_SSL or --ssl/--no-ssl, CAMERA_VERIFY_SSL or --verify/--no-verify)")
+    name, scheme, host_port = split_host(host or os.environ["CAMERA_HOST"])
+    if ssl is None:
+        ssl = scheme == "https" if scheme else _flag("CAMERA_SSL", False)
+    if port is None:
+        port = host_port
+    if port is None and os.environ.get("CAMERA_PORT", "").strip():
+        port = _port(os.environ["CAMERA_PORT"], "CAMERA_PORT")
     return dict(
-        host=host or os.environ["CAMERA_HOST"],
-        port=port if port is not None else int(os.environ.get("CAMERA_PORT", "443" if use_ssl else "80")),
+        host=name,
+        port=port if port is not None else (443 if ssl else 80),
         username=username or os.environ.get("CAMERA_USERNAME", "admin"),
         password=password if password is not None else os.environ["CAMERA_PASSWORD"],
-        ssl=use_ssl,
-        verify_ssl=False if verify_ssl is False else _flag("CAMERA_VERIFY_SSL", True),
+        ssl=ssl,
+        verify_ssl=verify_ssl if verify_ssl is not None else _flag("CAMERA_VERIFY_SSL", True),
     )
 
 
-def remember_device_info(client):
-    """Make client.get_device_info() ask the device once per run, whether it answers or not.
-
-    pyhik keeps an answer but not a failure, so on a device whose device info fails each of
-    get_device_model(), get_device_type() and get_firmware_version() sent a request of its
-    own and detection one more.
-    """
-    ask = client.get_device_info
-    seen = {}
-
-    def get_device_info():
-        if "error" in seen:
-            raise seen["error"]
-        if "info" not in seen:
-            try:
-                seen["info"] = ask()
-            except Exception as err:
-                seen["error"] = err
-                raise
-        return seen["info"]
-
-    client.get_device_info = get_device_info
-    return client
-
-
 def client_from_env(password=None, **overrides):
-    return remember_device_info(ISAPIClient(**settings_from_env(password, **overrides)))
+    return ISAPIClient(**settings_from_env(password, **overrides))
+
+
+def stops_the_run(err):
+    """Whether an error is a rejected login, after which nothing more is sent.
+
+    A 401 counts toward the device's lock of the account; a 403 (not permitted) does not.
+    An authentication error without a status is taken as a 401, to be safe.
+    """
+    return isinstance(err, ISAPIAuthError) and err.status_code != 403
 
 
 def _describe(err):
@@ -221,22 +260,29 @@ def _short(err):
     return "%s: %s" % (type(err).__name__, detail)
 
 
+def _text(value):
+    return value if isinstance(value, str) and value.strip() else "?"
+
+
 def _device_line(client, out):
-    """Print what a bug report needs to know about the device (no serial number)."""
+    """Print what a bug report needs to know about the device (no serial number).
+
+    Returns the device type, or None when the device information cannot be read. It is
+    asked once. Only a rejected login stops the run: a device or an account that may not
+    read it (403) is noted, and the endpoints tell the rest.
+    """
     out("pyhik %s from %s" % (pyhik.__version__, os.path.dirname(pyhik.__file__)))
-    parts = []
-    for label, getter in (
-        ("model", "get_device_model"),
-        ("type", "get_device_type"),
-        ("firmware", "get_firmware_version"),
-    ):
-        try:
-            parts.append("%s=%s" % (label, getattr(client, getter)() or "?"))
-        except ISAPIAuthError:
-            raise  # the run stops here: every further request would be one more failed login
-        except Exception as err:  # anything else is not worth failing the run for
-            parts.append("%s=? (%s)" % (label, _short(err)))
-    out("device: " + ", ".join(parts))
+    try:
+        info = client.get_device_info()
+    except Exception as err:  # anything else is not worth failing the run for
+        if stops_the_run(err):
+            raise  # every further request would be one more failed login
+        out("device: model=?, type=?, firmware=? (%s)" % _short(err))
+        return None
+    out("device: model=%s, type=%s, firmware=%s" % (
+        _text(info.get("model")), _text(info.get("deviceType")), _text(info.get("firmwareVersion"))))
+    device_type = info.get("deviceType")
+    return device_type.strip() if isinstance(device_type, str) and device_type.strip() else None
 
 
 # --------------------------------------------------------------------------
@@ -244,10 +290,14 @@ def _device_line(client, out):
 # --------------------------------------------------------------------------
 
 
-def check_read(client, report, channel, proxy, out):
-    """Channels, settings and values. Returns (channel, settings) or None."""
+def check_read(client, report, channel, proxy, out, channels=None):
+    """Channels, settings and values. Returns (channel, settings, values) or None.
+
+    channels: the list detect_proxy already read with this proxy setting, if any.
+    """
     out("1. channels")
-    channels = client.get_image_channels(proxy=proxy)
+    if channels is None:
+        channels = client.get_image_channels(proxy=proxy)
     for c in channels:
         out("   id=%s enabled=%s input_port=%s" % (c.id, c.enabled, c.input_port))
     if not channels:
@@ -273,7 +323,7 @@ def check_read(client, report, channel, proxy, out):
     values = client.get_image_values(channel, proxy=proxy)
     out("   %d values read" % len(values))
     report.add("values", "PASS" if values else "FAIL", "%d read" % len(values))
-    return channel, settings
+    return channel, settings, values
 
 
 def current_value(setting, values):
@@ -331,7 +381,7 @@ def restore_steps(client, channel, proxy, settings, before, paths):
 
 
 def put_back(client, report, channel, proxy, settings, before, paths, out, skip=False,
-             anything_else=False):
+             anything_else=False, now=None):
     """Put the settings at these paths back to their values in before, and check them.
 
     Only what differs from before is written. With anything_else=True that is every
@@ -339,20 +389,24 @@ def put_back(client, report, channel, proxy, settings, before, paths, out, skip=
     could say what it had switched off to make room. Without it, what else differs is
     listed and left alone: this check did not change it, so it is not its to write.
 
-    Returns an ISAPIAuthError or None. It never raises, so it cannot hide the error that
-    made the restore necessary, and one setting that cannot be put back does not stop
-    the others. After an authentication error, or with skip=True, nothing more is sent:
-    repeated failures can lock the account. What was not put back is reported with the
-    value to set by hand.
+    now: the values just read from the device, when the caller has them; else they are read.
+
+    Returns the rejected login (ISAPIAuthError) or None. It never raises, so it cannot hide
+    the error that made the restore necessary, and one setting that cannot be put back does
+    not stop the others. After a rejected login, or with skip=True, nothing more is sent:
+    repeated failures can lock the account. A 403 (not permitted) does not count toward
+    that, so the restore goes on. What was not put back is reported with the value to set
+    by hand.
     """
-    auth_error, now = None, None
-    if not skip:
+    auth_error = None
+    if not skip and now is None:
         try:
             now = client.get_image_values(channel, proxy=proxy)
-        except ISAPIAuthError as err:
-            auth_error = err
         except Exception as err:  # the paths are written back all the same
-            out("   restore: could not read what the device has now (%s)" % _short(err))
+            if stops_the_run(err):
+                auth_error = err
+            else:
+                out("   restore: could not read what the device has now (%s)" % _short(err))
     paths = list(paths)
     if anything_else and now is not None:
         paths += [path for path, value in before.items() if now.get(path) != value]
@@ -385,20 +439,20 @@ def put_back(client, report, channel, proxy, settings, before, paths, out, skip=
                 result = write()
                 if not result.success:
                     problem = "NOT RESTORED (refused: %s)" % result.error_description
-            except ISAPIAuthError as err:
-                auth_error, problem = err, "NOT RESTORED (%s)" % _short(err)
             except Exception as err:  # whatever it is, the other settings are still put back
                 problem = "NOT RESTORED (%s)" % _short(err)
+                if stops_the_run(err):
+                    auth_error = err
         steps.append((wanted, problem))
 
     after, unread = None, ""
     if steps and not (skip or auth_error):
         try:
             after = client.get_image_values(channel, proxy=proxy)
-        except ISAPIAuthError as err:
-            auth_error, unread = err, _short(err)
         except Exception as err:
             unread = _short(err)
+            if stops_the_run(err):
+                auth_error = err
 
     for wanted, problem in steps:
         label = ", ".join("%s -> %s" % item for item in wanted.items() if item[1] is not None) or ", ".join(wanted)
@@ -423,10 +477,14 @@ def put_back(client, report, channel, proxy, settings, before, paths, out, skip=
     return auth_error
 
 
-def check_write(client, report, channel, proxy, settings, path, out):
-    """Change one setting (number, switch or select), read it back, put it back."""
+def check_write(client, report, channel, proxy, settings, path, out, before=None):
+    """Change one setting (number, switch or select), read it back, put it back.
+
+    before: the values just read from the device, when the caller has them.
+    """
     out("4. change a setting and put it back")
-    before = client.get_image_values(channel, proxy=proxy)
+    if before is None:
+        before = client.get_image_values(channel, proxy=proxy)
     target = pick_setting(settings, before, path)
     if target is None and path:
         report.add("write", "SKIP", "no setting with the path %s (take one from the list)" % path)
@@ -445,13 +503,15 @@ def check_write(client, report, channel, proxy, settings, path, out):
     out("   %s (%s): %s -> %s" % (target.path, target.type.value, target.value, new))
     result = None
     stop = False
+    now = None
     try:
         # The linked setter writes any setting; a linked select (BLC and its mode) needs it.
         result = client.set_image_linked_setting(target, new, channel, proxy=proxy)
         out("   result: %s" % result)
         if result.also_changed:
             out("   also switched off to make room: %s" % result.also_changed)
-        got = current_value(target, client.get_image_values(channel, proxy=proxy))
+        now = client.get_image_values(channel, proxy=proxy)
+        got = current_value(target, now)
         ok = result.success and got == new
         if ok:
             report.add("write", "PASS", "read back OK")
@@ -459,8 +519,8 @@ def check_write(client, report, channel, proxy, settings, path, out):
             report.add("write", "FAIL", "accepted, but read back %s" % got)
         else:
             report.add("write", "FAIL", "refused: %s" % result.error_description)
-    except ISAPIAuthError:
-        stop = True  # more requests would only add failed logins
+    except ISAPIAuthError as err:
+        stop = stops_the_run(err)  # more requests would only add failed logins
         raise
     finally:
         # The setting under test, and the settings the write itself reported switching
@@ -468,7 +528,7 @@ def check_write(client, report, channel, proxy, settings, path, out):
         # raised reported nothing, so then everything that differs is put back.
         paths = [target.path] + (list(result.also_changed) if result is not None else [])
         auth_error = put_back(client, report, channel, proxy, settings, before, paths, out,
-                              skip=stop, anything_else=result is None)
+                              skip=stop, anything_else=result is None, now=now)
     if auth_error:
         raise auth_error
     if not path:
@@ -562,8 +622,11 @@ def check_conflicts(client, report, channel, proxy, settings, out):
         report.add("conflicts", "SKIP", "the device offers fewer than two of WDR, HLC, BLC and defog")
         return
 
+    last = {}  # what the device has now, while nothing was written since it was read
+
     def read():
-        return client.get_image_values(channel, proxy=proxy)
+        last["values"] = client.get_image_values(channel, proxy=proxy)
+        return last["values"]
 
     before = read()
     out("   before: " + ", ".join(
@@ -580,6 +643,7 @@ def check_conflicts(client, report, channel, proxy, settings, out):
     made_room = {}  # what pyhik switched off by itself; it may be none of the features
 
     def tracked(write):
+        last.pop("values", None)
         result = write()
         made_room.update(result.also_changed)
         return result
@@ -619,8 +683,8 @@ def check_conflicts(client, report, channel, proxy, settings, out):
                     cells[(row.name, label)] = ("X", "refused: %s" % (
                         result.sub_status if not seen else "%s (%s)" % (result.sub_status, seen)))
         finished = True
-    except ISAPIAuthError:
-        stop = True  # more requests would only add failed logins
+    except ISAPIAuthError as err:
+        stop = stops_the_run(err)  # more requests would only add failed logins
         raise
     finally:
         logger.removeHandler(codes)
@@ -629,7 +693,7 @@ def check_conflicts(client, report, channel, proxy, settings, out):
         # raised reported nothing, so after an error everything that differs is put back.
         paths = [p for f in features for p in f.paths] + list(made_room)
         auth_error = put_back(client, report, channel, proxy, settings, before, paths, out,
-                              skip=stop, anything_else=not finished)
+                              skip=stop, anything_else=not finished, now=last.get("values"))
     if auth_error:
         raise auth_error
 
@@ -662,7 +726,8 @@ def check_conflicts(client, report, channel, proxy, settings, out):
 
 def check_bad_password(report, out, overrides=None):
     """A wrong password must be reported as an authentication failure."""
-    out("6. wrong password, tried by each client (the device may log these attempts)")
+    out("6. wrong password, tried by each client with Digest and Basic: at least 4 failed logins "
+        "(the device may log them)")
     cfg = settings_from_env(password=os.environ["CAMERA_PASSWORD"] + "-wrong", **(overrides or {}))
     try:
         client = ISAPIClient(**cfg)
@@ -690,46 +755,44 @@ def check_bad_password(report, out, overrides=None):
                    "device id=%s auth_failed=%s" % (camera.get_id, camera.auth_failed))
 
 
-def detect_proxy(client, proxy, out):
+def detect_proxy(client, proxy, out, device_type=None):
     """Decide whether to use the proxy endpoints (unless --proxy/--no-proxy says).
 
-    An NVR or DVR is recognised by its device type. That is not always enough: some
-    recorders report the type of a camera (IPC, for example), some do not answer the
-    device information request at all, and real cameras answer both. So unless the
-    type says NVR or DVR, the camera endpoints are tried first, and if they fail with
-    a device error the proxy endpoints are tried before giving up.
+    Returns (proxy, channels): channels is the channel list read on the way with that
+    proxy setting, or None when none was read.
+
+    An NVR or DVR is recognised by its device type (device_type, from _device_line). That
+    is not always enough: some recorders report the type of a camera (IPC, for example),
+    some do not answer the device information request at all, and real cameras answer
+    both. So unless the type says NVR or DVR, the camera endpoints are tried first, and if
+    they fail with a device error the proxy endpoints are tried before giving up.
 
     An authentication or connection error on an image endpoint stops the detection.
     """
     if proxy is not None:
         out("proxy endpoints: %s (set on the command line)" % ("yes" if proxy else "no"))
-        return proxy
-    try:
-        device_type = str(client.get_device_type()).strip()
-    except ISAPIAuthError:
-        raise
-    except Exception as err:  # the endpoints below can still tell
-        device_type = None
-        out("device type: unknown (could not read it: %s)" % type(err).__name__)
+        return proxy, None
     if (device_type or "").upper() in ("NVR", "DVR"):
         out("proxy endpoints: yes (device type %s)" % device_type)
-        return True
+        return True, None
     try:
-        client.get_image_channels(proxy=False)
+        channels = client.get_image_channels(proxy=False)
     except (ISAPIAuthError, ISAPIConnectionError):
         raise
     except ISAPIError as err:
         out("camera image endpoints failed (%s); trying the proxy endpoints" % _describe(err))
         try:
-            if client.get_image_channels(proxy=True):
+            channels = client.get_image_channels(proxy=True)
+            if channels:
                 out("proxy endpoints: yes (the proxy endpoints work)")
-                return True
+                return True, channels
         except (ISAPIAuthError, ISAPIConnectionError):
             raise
         except ISAPIError:
             pass
+        channels = None
     out("proxy endpoints: no (device type %s)" % (device_type or "unknown"))
-    return False
+    return False, channels
 
 
 def run(client, channel=None, proxy=None, write=False, path=None, conflicts=False,
@@ -739,13 +802,13 @@ def run(client, channel=None, proxy=None, write=False, path=None, conflicts=Fals
     overrides: host, port and username given on the command line, for --bad-password.
     """
     report = report or Report(out)
-    _device_line(client, out)
-    proxy = detect_proxy(client, proxy, out)
-    found = check_read(client, report, channel, proxy, out)
+    device_type = _device_line(client, out)
+    proxy, channels = detect_proxy(client, proxy, out, device_type)
+    found = check_read(client, report, channel, proxy, out, channels)
     if found is not None:
-        channel, settings = found
+        channel, settings, values = found
         if write:
-            check_write(client, report, channel, proxy, settings, path, out)
+            check_write(client, report, channel, proxy, settings, path, out, before=values)
         if conflicts:
             check_conflicts(client, report, channel, proxy, settings, out)
     if bad_password:
@@ -756,14 +819,29 @@ def run(client, channel=None, proxy=None, write=False, path=None, conflicts=Fals
     return 1 if report.failed else 0
 
 
+def _port_arg(value):
+    try:
+        port = int(value)
+    except ValueError:
+        port = 0
+    if not 0 < port < 65536:
+        raise argparse.ArgumentTypeError("a port number from 1 to 65535, not %r" % value)
+    return port
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="python -m pyhik checkisapi", description=__doc__.split("\n")[0])
-    parser.add_argument("--host", help="host name or IP address (default: CAMERA_HOST)")
-    parser.add_argument("--port", type=int, help="port (default: CAMERA_PORT, else 80, or 443 with HTTPS)")
+    parser.add_argument("--host", help="host name, IP address or URL such as http://cam:8080 (default: CAMERA_HOST)")
+    parser.add_argument("--port", type=_port_arg,
+                        help="port (default: the host's, else CAMERA_PORT, else 80, or 443 with HTTPS)")
     parser.add_argument("--username", help="user name (default: CAMERA_USERNAME, else admin)")
-    parser.add_argument("--ssl", action="store_true",
-                        help="use HTTPS, on port 443 unless --port says otherwise (default: CAMERA_SSL)")
-    parser.add_argument("--no-verify", action="store_true",
+    parser.add_argument("--ssl", dest="ssl", action="store_true", default=None,
+                        help="use HTTPS, on port 443 unless --port says otherwise (default: the host's "
+                             "scheme, else CAMERA_SSL)")
+    parser.add_argument("--no-ssl", dest="ssl", action="store_false", help="use HTTP, whatever CAMERA_SSL says")
+    parser.add_argument("--verify", dest="verify_ssl", action="store_true", default=None,
+                        help="check the device's certificate, whatever CAMERA_VERIFY_SSL says")
+    parser.add_argument("--no-verify", dest="verify_ssl", action="store_false",
                         help="do not check the device's certificate, for a self-signed one (default: CAMERA_VERIFY_SSL=0)")
     parser.add_argument("--proxy", dest="proxy", action="store_true", default=None,
                         help="force the NVR endpoints (normally detected)")
@@ -775,7 +853,7 @@ def main(argv=None):
     parser.add_argument("--conflicts", action="store_true",
                         help="try every WDR / HLC / BLC / defog combination and print a table (restores them)")
     parser.add_argument("--bad-password", action="store_true",
-                        help="try a wrong password through each client (at least two failed logins)")
+                        help="try a wrong password through each client (at least four failed logins)")
     parser.add_argument("--all", action="store_true", help="--write --conflicts --bad-password")
     parser.add_argument("-v", "--verbose", action="store_true", help="show pyhik's debug log")
     args = parser.parse_args(argv)
@@ -785,7 +863,7 @@ def main(argv=None):
         logging.basicConfig(level=logging.DEBUG, format="      [%(name)s] %(message)s")
         logging.getLogger("urllib3").setLevel(logging.WARNING)
     overrides = dict(host=args.host, port=args.port, username=args.username,
-                     ssl=True if args.ssl else None, verify_ssl=False if args.no_verify else None)
+                     ssl=args.ssl, verify_ssl=args.verify_ssl)
     client = client_from_env(**overrides)
     try:
         return run(client, args.channel, args.proxy, args.write or args.all, args.path,

@@ -364,7 +364,8 @@ class ISAPIClient:
         self._session = requests.Session()
         self._session.verify = verify_ssl
         self._auth: Optional[Union[HTTPBasicAuth, HTTPDigestAuth]] = None
-        self._device_info: Dict[str, Any] = {}
+        self._device_info: Optional[Dict[str, Any]] = None
+        self._device_info_error: Optional[ISAPINotFoundError] = None
         self._capabilities: Optional[DeviceCapabilities] = None
 
     def _detect_auth_method(self) -> None:
@@ -470,13 +471,16 @@ class ISAPIClient:
             raise ISAPIConnectionError(f"Request failed: {err}") from err
 
         if response.status_code == 401:
-            raise ISAPIAuthError("Invalid credentials")
+            raise ISAPIAuthError("Invalid credentials", 401)
         if response.status_code == 403:
-            raise ISAPIAuthError("Insufficient permissions")
+            raise ISAPIAuthError("Insufficient permissions", 403)
         if response.status_code == 404:
-            raise ISAPINotFoundError(f"Endpoint not found: {endpoint}")
+            raise ISAPINotFoundError(f"Endpoint not found: {endpoint}", 404)
         if response.status_code >= 400:
-            raise ISAPIError(f"Request failed with status {response.status_code}")
+            raise ISAPIError(
+                f"Request failed with status {response.status_code}",
+                response.status_code,
+            )
 
         content_type = response.headers.get("content-type", "")
         if "image" in content_type or "octet-stream" in content_type:
@@ -485,10 +489,30 @@ class ISAPIClient:
         return self._parse_xml(response.text)
 
     def get_device_info(self) -> Dict[str, Any]:
-        """Get device information."""
-        if not self._device_info:
-            response = self.request(HTTPMethod.GET, ENDPOINT_DEVICE_INFO)
-            self._device_info = response.get("DeviceInfo", {})
+        """Get device information.
+
+        The device is asked once: its answer is kept, even an empty one, and
+        so is a device that does not have it (:class:`ISAPINotFoundError`),
+        for the other device getters too. Any other error is not kept, so
+        the next call asks again: rejected credentials, a refusal for lack
+        of permission, or a connection error may not last.
+
+        Raises:
+            ISAPIConnectionError: Connection failed.
+            ISAPIAuthError: 401, or not permitted (403).
+            ISAPINotFoundError: The device does not have it.
+            ISAPIError: Other errors.
+        """
+        if self._device_info_error is not None:
+            raise self._device_info_error
+        if self._device_info is None:
+            try:
+                response = self.request(HTTPMethod.GET, ENDPOINT_DEVICE_INFO)
+            except ISAPINotFoundError as err:
+                self._device_info_error = err
+                raise
+            info = response.get("DeviceInfo") if isinstance(response, dict) else None
+            self._device_info = info if isinstance(info, dict) else {}
         return self._device_info
 
     def get_device_serial(self) -> str:
