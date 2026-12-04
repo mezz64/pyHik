@@ -24,6 +24,9 @@ from pyhik.isapi import (
     CameraInfo,
     OutputPort,
     InputPort,
+    IOPortState,
+    Holiday,
+    split_proxy_port_id,
     EventState,
     DeviceCapabilities,
 )
@@ -63,8 +66,11 @@ __all__ = [
     'CameraInfo',
     'OutputPort',
     'InputPort',
+    'IOPortState',
+    'Holiday',
     'EventState',
     'DeviceCapabilities',
+    'split_proxy_port_id',
     # Image settings
     'ImageChannelInfo',
     'ImageSetting',
