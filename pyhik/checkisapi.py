@@ -21,6 +21,8 @@ What to run:
     python -m pyhik checkisapi --write                   # change Color/brightnessLevel by one step and put it back
     python -m pyhik checkisapi --write --path WDR/mode   # a switch is flipped, a select gets another option
     python -m pyhik checkisapi --conflicts               # WDR / HLC / BLC / defog conflict matrix
+    python -m pyhik checkisapi --holidays                # read-only: how the device lists its holidays
+    python -m pyhik checkisapi --io-proxy                # read-only: the alarm ports of an NVR's cameras
     python -m pyhik checkisapi --bad-password            # a wrong password, tried by each client (at least 4 failed logins)
     python -m pyhik checkisapi --all                     # all of the above
     python -m pyhik checkisapi -v                        # also show pyhik's debug log (the retries)
@@ -67,16 +69,18 @@ import logging
 import os
 import re
 import sys
+import xml.etree.ElementTree as ET
 from urllib.parse import urlparse
 
 import pyhik
-from pyhik.image import ImageSettingType
+from pyhik.image import ImageSettingType, _child_text, _strip_ns
 from pyhik.isapi import (
     ISAPIAuthError,
     ISAPIClient,
     ISAPIConnectionError,
     ISAPIError,
     ISAPINotSupportedError,
+    parse_sub_status,
 )
 
 
@@ -725,9 +729,142 @@ def check_conflicts(client, report, channel, proxy, settings, out):
     report.add("conflicts", "FAIL" if refused else "SKIP" if untried == len(tried) else "PASS", summary)
 
 
+HOLIDAYS = "/ISAPI/System/Holidays"
+IO_PROXY = "/ISAPI/ContentMgmt/IOProxy"
+_IO_PROXY_PORT = {"inputs": "IOProxyInputPort", "outputs": "IOProxyOutputPort"}
+# A name a device gives an unused slot ("Holiday3"): shown. Any other name may be
+# personal, so only its length is shown.
+_DEFAULT_HOLIDAY_NAME = re.compile(r"^(?:holiday)?\s*\d*$", re.I)
+
+
+def _child(element, name):
+    for child in element:
+        if _strip_ns(child.tag) == name:
+            return child
+    return None
+
+
+def _read_only(client, path, needed=False):
+    """GET a document for a report. A 401 raises: nothing more is sent after it.
+
+    needed: the report cannot be made without it, so a 403 raises too, and fails the
+    report as not permitted, as in the other checks. Otherwise the 403 is the answer
+    the report shows.
+    """
+    response = client.request_raw("GET", path)
+    if response.status_code == 401 or (needed and response.status_code == 403):
+        raise ISAPIAuthError("Invalid credentials" if response.status_code == 401 else "Forbidden",
+                             response.status_code, parse_sub_status(response.content))
+    return response
+
+
+def _answer(response):
+    """HTTP status and sub status of a response, for a report line."""
+    sub_status = parse_sub_status(response.content)
+    return "HTTP %d%s" % (response.status_code, ", %s" % sub_status if sub_status else "")
+
+
+def _root(response):
+    try:
+        return ET.fromstring(response.content.strip()) if response.ok else None
+    except ET.ParseError:
+        return None
+
+
+def _holiday_name(name):
+    if not name:
+        return "empty"
+    if _DEFAULT_HOLIDAY_NAME.match(name):
+        return repr(name)
+    return "a name of %d characters" % len(name)
+
+
+def _leaves(element):
+    """Every value below an element, as path=value."""
+    found = []
+
+    def walk(node, path):
+        children = list(node)
+        if not children:
+            found.append("%s=%r" % (path, (node.text or "").strip()))
+        for child in children:
+            walk(child, "%s/%s" % (path, _strip_ns(child.tag)))
+
+    for child in element:
+        walk(child, _strip_ns(child.tag))
+    return ", ".join(found) or "(empty)"
+
+
+def check_holidays(client, report, out):
+    """Read-only: how the device lists its holidays, unused slots included.
+
+    For each holiday: its ID, flag, mode, and every value of its date, week and month
+    blocks. A name is shown only when it looks like a device's default ("Holiday3");
+    any other name may be personal, so only its length is.
+    """
+    out("6. holidays (read-only)")
+    response = _read_only(client, HOLIDAYS, needed=True)
+    out("   %s: %s" % (HOLIDAYS, _answer(response)))
+    root = _root(response)
+    if root is None:
+        report.add("holidays", "SKIP" if not response.ok else "FAIL",
+                   "the list: %s" % (_answer(response) if not response.ok else "not XML"))
+        return
+    holidays = [element for element in root.iter() if _strip_ns(element.tag) == "holiday"]
+    for holiday in holidays:
+        out("   id=%s enabled=%s name=%s mode=%s" % (
+            _child_text(holiday, "id"), _child_text(holiday, "enabled"),
+            _holiday_name(_child_text(holiday, "holidayName")), _child_text(holiday, "holidayMode")))
+        for block in ("holidayDate", "holidayWeek", "holidayMonth"):
+            element = _child(holiday, block)
+            if element is not None:
+                out("      %s: %s" % (block, _leaves(element)))
+    report.add("holidays", "PASS", "%d listed" % len(holidays))
+
+
+def check_io_proxy(client, report, out):
+    """Read-only: the alarm ports of the cameras on an NVR's channels.
+
+    Prints IDs, HTTP codes and states only, never the documents: the NVR's IOProxy
+    lists hold the cameras' passwords. Nothing is triggered.
+    """
+    out("7. alarm ports of an NVR's cameras (read-only, nothing is triggered)")
+    ports = {}
+    answers = {}
+    for kind, element_name in _IO_PROXY_PORT.items():
+        response = _read_only(client, "%s/%s" % (IO_PROXY, kind), needed=True)
+        answers[kind] = _answer(response)
+        root = _root(response)
+        ports[kind] = [] if root is None else [
+            _child_text(port, "id") for port in root.iter()
+            if _strip_ns(port.tag) == element_name and _child_text(port, "id")
+        ]
+        out("   %s/%s: %s, ports %s" % (IO_PROXY, kind, _answer(response), ", ".join(ports[kind]) or "none"))
+    response = _read_only(client, "%s/status" % IO_PROXY)
+    root = _root(response)
+    states = [] if root is None else [
+        (element.text or "").strip() for element in root.iter() if _strip_ns(element.tag) == "ioState"]
+    out("   %s/status: %s, states %s" % (IO_PROXY, _answer(response), ", ".join(states) or "none"))
+    if not ports["inputs"] and not ports["outputs"]:
+        report.add("io-proxy", "SKIP", "no camera on this device has an alarm port (inputs: %s, outputs: %s)"
+                   % (answers["inputs"], answers["outputs"]))
+        return
+    for kind in ("inputs", "outputs"):
+        for port_id in ports[kind][:2]:
+            paths = ["/ISAPI/System/IO/%s/%s/status" % (kind, port_id)]
+            if kind == "inputs":
+                paths.insert(0, "/ISAPI/System/IO/inputs/%s" % port_id)
+            for path in paths:
+                answer = _read_only(client, path)
+                own = _root(answer)
+                state = _child_text(own, "ioState") if own is not None else None
+                out("   %s: %s%s" % (path, _answer(answer), ", ioState %s" % state if state else ""))
+    report.add("io-proxy", "PASS", "%d input(s), %d output(s)" % (len(ports["inputs"]), len(ports["outputs"])))
+
+
 def check_bad_password(report, out, overrides=None):
     """A wrong password must be reported as an authentication failure."""
-    out("6. wrong password, tried by each client with Digest and Basic: at least 4 failed logins "
+    out("8. wrong password, tried by each client with Digest and Basic: at least 4 failed logins "
         "(the device may log them)")
     cfg = settings_from_env(password=os.environ["CAMERA_PASSWORD"] + "-wrong", **(overrides or {}))
     try:
@@ -827,7 +964,8 @@ def _unless_not_permitted(report, name, check, *args, **kwargs):
 
 
 def run(client, channel=None, proxy=None, write=False, path=None, conflicts=False,
-        bad_password=False, out=print, report=None, overrides=None):
+        bad_password=False, out=print, report=None, overrides=None, holidays=False,
+        io_proxy=False):
     """Return 0 if every check passed, 1 otherwise.
 
     overrides: host, port and username given on the command line, for --bad-password.
@@ -849,6 +987,10 @@ def run(client, channel=None, proxy=None, write=False, path=None, conflicts=Fals
         if conflicts:
             _unless_not_permitted(report, "conflicts", check_conflicts, client, report, channel,
                                   proxy, settings, out)
+    if holidays:
+        _unless_not_permitted(report, "holidays", check_holidays, client, report, out)
+    if io_proxy:
+        _unless_not_permitted(report, "io-proxy", check_io_proxy, client, report, out)
     if bad_password:
         check_bad_password(report, out, overrides)
     if not (write or conflicts or bad_password):
@@ -892,7 +1034,12 @@ def main(argv=None):
                         help="try every WDR / HLC / BLC / defog combination and print a table (restores them)")
     parser.add_argument("--bad-password", action="store_true",
                         help="try a wrong password through each client (at least four failed logins)")
-    parser.add_argument("--all", action="store_true", help="--write --conflicts --bad-password")
+    parser.add_argument("--holidays", action="store_true",
+                        help="read-only: how the device lists its holidays, unused slots included")
+    parser.add_argument("--io-proxy", action="store_true",
+                        help="read-only: the alarm ports of an NVR's cameras and their per-port endpoints")
+    parser.add_argument("--all", action="store_true",
+                        help="--write --conflicts --holidays --io-proxy --bad-password")
     parser.add_argument("-v", "--verbose", action="store_true", help="show pyhik's debug log")
     args = parser.parse_args(argv)
     if args.path and not (args.write or args.all):
@@ -906,7 +1053,8 @@ def main(argv=None):
     try:
         return run(client, args.channel, args.proxy, args.write or args.all, args.path,
                    args.conflicts or args.all, args.bad_password or args.all,
-                   overrides=overrides)
+                   overrides=overrides, holidays=args.holidays or args.all,
+                   io_proxy=args.io_proxy or args.all)
     except ISAPIAuthError as err:
         print("the device rejected the login, stopping (more attempts could lock the account): "
               + _describe(err))

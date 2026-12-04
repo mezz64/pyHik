@@ -60,6 +60,8 @@ The arguments win over the environment, and over the scheme and port of a host g
 | `python -m pyhik checkisapi --write` | changes one number by one step (brightness), reads it back, restores it. With `--path` it can change a switch or a select instead (see below). If the change switched another setting off to make room, that one is put back too | Briefly |
 | `python -m pyhik checkisapi --conflicts` | WDR, HLC, BLC and defog cannot all be on together. For every pair that the device offers it turns one on, then the other and prints a table of what happened. Checks that pyhik switches the other one off by itself and shows the refusal code the device used | Briefly (restores everything) |
 | `python -m pyhik checkisapi --bad-password` | a wrong password is reported as an authentication failure by each client: `ISAPIAuthError` 401 from `ISAPIClient` and `HikCamera.auth_failed` | No but it makes at least four failed logins (each client tries Digest, then Basic) and the device may log them. Do not use it on an account close to being locked |
+| `python -m pyhik checkisapi --holidays` | how the device lists its holidays, unused slots included (see [below](#help-wanted-holidays-and-alarm-ports-of-an-nvr)) | No |
+| `python -m pyhik checkisapi --io-proxy` | the alarm ports of the cameras on an NVR's channels, and whether the NVR answers their per-port endpoints (see [below](#help-wanted-holidays-and-alarm-ports-of-an-nvr)). Nothing is triggered | No |
 | `python -m pyhik checkisapi --all` | all of the above | Briefly |
 | add `--proxy` / `--no-proxy` | force the NVR (ImageProxy) or the camera endpoints. Normally not needed: the script uses the NVR endpoints for an NVR or DVR, and for any device whose camera image endpoints fail while the NVR endpoints work | as above |
 | add `--channel N` | use channel ID N instead of the first listed | as above |
@@ -142,6 +144,31 @@ A rejected login (401) is not carried on from: the run stops at that request, he
 everywhere else; a wrong password is not tried again. A missing permission (403) does not count
 toward the device's lock of the account: a setting the check changed is still put back after one,
 that check is reported as failed (`not permitted`), and the other checks and the summary still run.
+
+## Help wanted: holidays and alarm ports of an NVR
+
+Two questions about NVRs can only be answered with output from real devices. If you have an
+NVR (or a camera with holidays or alarm ports), please run, read-only:
+
+```bash
+python -m pyhik checkisapi --holidays --io-proxy
+```
+
+and paste the full output in an issue. It sends only GET requests, never triggers an
+output and changes nothing.
+
+- `--holidays` shows every holiday slot: its ID, flag, mode and dates, so that we can see
+  what an unused slot looks like (empty, or filled with a default name and dates). A name
+  is shown only when it looks like a device's default (`Holiday3`); any other name may be
+  personal, so only its length is shown.
+- `--io-proxy` lists the alarm ports of the cameras on the NVR's channels (IDs such as 201:
+  channel 2, port 1) and whether `/ISAPI/System/IO/inputs/<ID>` and its `status` answer
+  for them. It prints IDs, HTTP codes and states only, never the documents: the NVR's lists
+  hold the cameras' passwords.
+
+As in the other checks, a 403 on the holiday list or on the NVR's port lists fails that
+report (`not permitted`) and the run goes on. A 403 from one of the per-port endpoints is
+only shown: whether the NVR answers them is what `--io-proxy` reports.
 
 ## Reporting a problem
 
