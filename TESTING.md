@@ -137,14 +137,8 @@ stops at that request, here as everywhere else; a wrong password is not tried ag
 
 ## Reporting a problem
 
-Open an issue (or paste into the pull request) with:
-
-1. The full output of the run, with `-v` for anything that failed. The script already
-   prints the pyhik version and the model, type and firmware of the device. Remove the
-   host name, IP addresses and anything else that identifies you.
-2. Whether it is a camera or an NVR and whether it is rebranded.
-3. What you expected and what happened, including whether the setting really changed
-   on the device (its own web page shows the truth).
-4. The exact command you ran.
-
-Do not include the password, serial number or MAC address.
+Open an issue with the full output of the run (with `-v` for anything that failed), the
+exact command you ran, and whether the setting really changed on the device (its own web
+page shows the truth). [TROUBLESHOOTING.md](TROUBLESHOOTING.md) has the rest: the debug log,
+the device's documents from `python -m pyhik.dump`, and the issue forms for a camera or an
+NVR. Do not include the password, serial number or MAC address.

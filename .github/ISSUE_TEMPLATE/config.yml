@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Troubleshooting guide
+    url: https://github.com/mezz64/pyHik/blob/master/TROUBLESHOOTING.md
+    about: How to turn on the debug log and capture what your device sends, before you open an issue.
