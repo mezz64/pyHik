@@ -10,6 +10,8 @@ body:
         **Before you send anything, look through it:** remove host names, IP addresses, user names and anything else that identifies you. Never include a password, a serial number or a MAC address.
 
         A camera behind an NVR, reached through the NVR? Use the **NVR** form instead.
+
+        Your device works and you only want to share its files for the tests? Use **Share a device's files** instead.
   - type: input
     id: model
     attributes:

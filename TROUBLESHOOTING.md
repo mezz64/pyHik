@@ -12,6 +12,8 @@ ask `checkisapi` to try a change:
 | `python -m pyhik dump` | the documents pyhik reads from the device, saved to files: image settings, and with options the event documents and the live event stream | No |
 | `python -m pyhik checkisapi` | a check of the image settings code against the device, with a summary | Not without `--write`, `--conflicts` or `--all` ([TESTING.md](TESTING.md)) |
 
+Your device works and you want it in pyhik's tests? See [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## 1. Turn on the debug log
 
 Most problems show up in pyhik's debug log: the requests it sends, what the device
@@ -161,17 +163,9 @@ Before you send anything, look through it: remove host names, IP addresses, user
 anything else that identifies you or your home. Never include a password, a serial number
 or a MAC address.
 
-## 5. Add a model to the test fixtures
+## 5. Share the files of a new model
 
-The files `python -m pyhik dump` saves can be added to `test/fixtures/` in a pull request, as
-they are (the files from an issue are welcome too, if you agree to that):
-
-| File | What it is |
-|---|---|
-| `image_channels_list-<model>.xml` | the channel list |
-| `image_capabilities-<model>-ch<N>.xml` | what each image setting accepts |
-| `image_values-<model>-ch<N>.xml` | the current image settings |
-| `alert_stream-<model>.txt` | an XML event stream, as recorded |
-| `alert_stream_json-<model>.txt` | a JSON event stream, as recorded |
-
-Run the unit tests (`python -m unittest discover -s test`) before you open the pull request.
+Your device works but is not in pyhik's tests yet, or it is rebranded, or it has a new
+firmware? Its files from `python -m pyhik dump` are welcome: [CONTRIBUTING.md](CONTRIBUTING.md)
+shows how to share them with the **Share a device's files** form, or add them to the tests
+yourself in a pull request.
