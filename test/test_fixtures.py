@@ -12,11 +12,14 @@ expect the values of one particular camera live in the other test files.
 """
 
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import Any, List, Optional, Tuple
+import logging
+import threading
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 import xml.etree.ElementTree as ET
 
+from pyhik.dump import clean_stream
 from pyhik.image import (
     ImageSettingType,
     apply_image_changes,
@@ -159,42 +162,107 @@ def streams() -> List[Tuple[str, bytes]]:
 STREAMS = streams()
 
 
-def events_read_by_pyhik(stream: bytes) -> List[ET.Element]:
-    """The events HikCamera reads from a recorded stream, as it reads a live one."""
-    from test.test_hikvision import make_camera, stream_once
+class _StopOnReconnect(threading.Event):
+    """alert_stream()'s kill event: its first wait, the backoff before a reconnect,
+    ends the run, so that a stream that makes the reader fail cannot hang the tests."""
+
+    reconnected = False
+
+    def wait(self, timeout=None):
+        self.reconnected = True
+        self.set()
+        return True
+
+
+def read_stream(stream: bytes) -> Tuple[Any, List[ET.Element], bool]:
+    """Run HikCamera's stream reader over a recorded stream, as over a live one.
+
+    Returns the camera, the events it handled, and whether it tried to reconnect,
+    which it does when something in the stream makes it fail.
+    """
+    from test.test_hikvision import make_camera
 
     camera = make_camera()
+    kill_event = _StopOnReconnect()
+
+    def iter_lines():
+        yield from stream.splitlines()
+        kill_event.set()
+
+    camera.hik_request_stream = MagicMock()
+    camera.hik_request_stream.get.return_value = MagicMock(status_code=200, iter_lines=iter_lines)
+    camera.watchdog = MagicMock()
     with patch.object(camera, "process_stream", wraps=camera.process_stream) as process:
-        stream_once(camera, stream.splitlines())
-    return [call.args[0] for call in process.call_args_list]
+        camera.alert_stream(threading.Event(), kill_event)
+    return camera, [call.args[0] for call in process.call_args_list], kill_event.reconnected
 
 
 class TestFixtureStreams(unittest.TestCase):
-    """Every recorded event stream gives its events; each failure names the file."""
+    """Every recorded event stream gives all its events; each failure names the file."""
 
     def test_streams_are_found(self):
         self.assertTrue(STREAMS, "no alert_stream*.txt in %s" % FIXTURES)
 
-    def test_every_stream_gives_events(self):
+    def test_every_stream_gives_all_its_events(self):
         for name, stream in STREAMS:
             with self.subTest(stream=name):
-                events = events_read_by_pyhik(stream)
+                # A part that fails to parse is only logged by the reader: no warning
+                # may come out, and every event in the stream must be handled.
+                with self.assertNoLogs("pyhik.hikvision", logging.WARNING):
+                    camera, events, reconnected = read_stream(stream)
+                self.assertFalse(reconnected, "the reader failed and reconnected")
+                _, expected, _, _ = clean_stream(stream)
                 self.assertTrue(events, "pyhik read no event")
+                self.assertEqual(len(events), expected, "events in the stream, as pyhik dump counts them")
                 for event in events:
-                    self.assertTrue(event.findtext("eventType"), ET.tostring(event))
+                    # In the Hikvision namespace for XML, none for JSON.
+                    self.assertTrue(camera.element_text(event, "eventType"), ET.tostring(event))
 
     def test_the_name_says_json(self):
         for name, stream in STREAMS:
             with self.subTest(stream=name):
-                is_json = b'"eventType"' in stream
+                _, _, _, is_json = clean_stream(stream)
                 self.assertEqual(name.startswith("alert_stream_json"), is_json,
-                                 "alert_stream_json-<model>.txt for JSON, alert_stream-<model>.txt for XML")
+                                 "pyhik dump names a JSON stream alert_stream_json-<model>.txt, "
+                                 "and an XML one alert_stream-<model>.txt")
 
     def test_pictures_are_left_out(self):
         for name, stream in STREAMS:
             with self.subTest(stream=name):
                 # A picture would not be text; python -m pyhik dump leaves them out.
                 stream.decode("utf-8")
+
+
+class TestFixtureStreamChecks(unittest.TestCase):
+    """The stream checks catch what they are for, with streams made up here."""
+
+    XML = (
+        b'--boundary\r\nContent-Type: application/xml\r\n\r\n'
+        b'<EventNotificationAlert version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">\r\n'
+        b"<channelID>1</channelID>\r\n<eventType>VMD</eventType>\r\n<eventState>active</eventState>\r\n"
+        b"</EventNotificationAlert>\r\n"
+    )
+
+    def test_an_xml_stream_in_the_hikvision_namespace(self):
+        camera, events, reconnected = read_stream(self.XML * 3)
+        self.assertEqual(len(events), 3)
+        self.assertFalse(reconnected)
+        self.assertEqual({camera.element_text(e, "eventType") for e in events}, {"VMD"})
+        self.assertIsNone(events[0].findtext("eventType"), "the namespace matters")
+
+    def test_a_broken_event_is_counted_out(self):
+        broken = self.XML.replace(b"<eventState>active</eventState>", b"<eventState>active</eventStat>")
+        with self.assertLogs("pyhik.hikvision", logging.WARNING):
+            _, events, _ = read_stream(self.XML + broken + self.XML)
+        self.assertEqual(len(events), 2)
+        self.assertEqual(clean_stream(self.XML + broken + self.XML)[1], 3)
+
+    def test_a_stream_that_makes_the_reader_fail_does_not_hang(self):
+        _, events, reconnected = read_stream(self.XML)
+        self.assertFalse(reconnected)
+        with patch("pyhik.hikvision.HikCamera.process_stream", side_effect=ValueError("bad")):
+            _, _, reconnected = read_stream(self.XML)
+        self.assertTrue(reconnected)
 
 
 if __name__ == "__main__":

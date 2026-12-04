@@ -599,10 +599,10 @@ def dump(
     (output / summary).write_text("\n".join(lines) + "\n", encoding="utf-8")
 
     log("Saved %d file(s) and %s in %s" % (len(saved), summary, output.resolve()))
-    log(
-        "Look through the files, then zip the folder and attach it to an issue (pick Camera or NVR) at "
-        "https://github.com/mezz64/pyHik/issues/new/choose, or add the files to test/fixtures/ in a pull request."
-    )
+    log("Look through the files, zip the folder, and attach it to an issue at "
+        "https://github.com/mezz64/pyHik/issues/new/choose: pick \"Share a device's files\" if the "
+        "device works (its files can then go into pyhik's tests), or \"Camera\" or \"NVR\" to report "
+        "a problem. CONTRIBUTING.md shows how to add the files to test/fixtures/ yourself.")
     if stopped:
         return EXIT_FAILED
     return EXIT_PARTIAL if problems else EXIT_OK

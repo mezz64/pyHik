@@ -125,6 +125,9 @@ class TestCamera(DumpTestCase):
         # The full path is shown, and where to send the files.
         self.assertIn(str(self.output.resolve()), self.messages[-2])
         self.assertIn("https://github.com/mezz64/pyHik/issues/new/choose", self.messages[-1])
+        # Which form fits which case: a device that works shares its files for the tests.
+        self.assertIn("\"Share a device's files\" if the device works", self.messages[-1])
+        self.assertIn("\"Camera\" or \"NVR\" to report a problem", self.messages[-1])
 
     def test_only_read_requests_are_sent(self):
         client = FakeClient(camera_routes())
