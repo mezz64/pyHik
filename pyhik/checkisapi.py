@@ -54,8 +54,9 @@ Optional: CAMERA_PORT (the host's, else 80, or 443 with HTTPS), CAMERA_SSL=1, CA
 Everything that changes a value puts it back afterwards (even after an error), and
 the script says so when it could not. It stops at the first rejected login (401)
 because repeated failures can lock the account. A refusal for lack of permission (403)
-does not count toward that: the settings are still put back, and an account that may not
-read the device information is still checked. --bad-password tries a wrong password
+does not count toward that: the settings are still put back, the check that met it fails,
+and the other checks and the summary still run. An account that may not read the device
+information is still checked. --bad-password tries a wrong password
 through each of the two clients (ISAPIClient and HikCamera), and each of them tries
 Digest and Basic: that is at least four failed logins per run. Do not use it on an
 account that is close to being locked.
@@ -158,7 +159,7 @@ def settings_from_env(password=None, host=None, port=None, username=None, ssl=No
     missing = []
     if not (host or os.environ.get("CAMERA_HOST")):
         missing.append("CAMERA_HOST (or --host)")
-    if not os.environ.get("CAMERA_PASSWORD"):
+    if password is None and not os.environ.get("CAMERA_PASSWORD"):
         missing.append("CAMERA_PASSWORD")
     if missing:
         sys.exit("Set these first: " + ", ".join(missing)
@@ -755,28 +756,43 @@ def check_bad_password(report, out, overrides=None):
                    "device id=%s auth_failed=%s" % (camera.get_id, camera.auth_failed))
 
 
-def detect_proxy(client, proxy, out, device_type=None):
+_ASK = object()
+
+
+def detect_proxy(client, proxy, out, device_type=_ASK, found=None):
     """Decide whether to use the proxy endpoints (unless --proxy/--no-proxy says).
 
-    Returns (proxy, channels): channels is the channel list read on the way with that
-    proxy setting, or None when none was read.
+    Returns True for the proxy endpoints, False for the camera ones. found: a dict that
+    gets, under "channels", the channel list read on the way with the endpoints chosen,
+    so that it need not be read again.
 
-    An NVR or DVR is recognised by its device type (device_type, from _device_line). That
-    is not always enough: some recorders report the type of a camera (IPC, for example),
-    some do not answer the device information request at all, and real cameras answer
-    both. So unless the type says NVR or DVR, the camera endpoints are tried first, and if
-    they fail with a device error the proxy endpoints are tried before giving up.
+    An NVR or DVR is recognised by its device type: device_type when given (None when it
+    could not be read), else the client is asked. That is not always enough: some
+    recorders report the type of a camera (IPC, for example), some do not answer the
+    device information request at all, and real cameras answer both. So unless the type
+    says NVR or DVR, the camera endpoints are tried first, and if they fail with a device
+    error the proxy endpoints are tried before giving up.
 
-    An authentication or connection error on an image endpoint stops the detection.
+    A rejected login stops the detection, and so does an authentication or connection
+    error on an image endpoint.
     """
+    found = {} if found is None else found
     if proxy is not None:
         out("proxy endpoints: %s (set on the command line)" % ("yes" if proxy else "no"))
-        return proxy, None
+        return proxy
+    if device_type is _ASK:
+        try:
+            device_type = str(client.get_device_type()).strip() or None
+        except Exception as err:  # the endpoints below can still tell
+            if stops_the_run(err):
+                raise
+            device_type = None
+            out("device type: unknown (could not read it: %s)" % _short(err))
     if (device_type or "").upper() in ("NVR", "DVR"):
         out("proxy endpoints: yes (device type %s)" % device_type)
-        return True, None
+        return True
     try:
-        channels = client.get_image_channels(proxy=False)
+        found["channels"] = client.get_image_channels(proxy=False)
     except (ISAPIAuthError, ISAPIConnectionError):
         raise
     except ISAPIError as err:
@@ -785,14 +801,29 @@ def detect_proxy(client, proxy, out, device_type=None):
             channels = client.get_image_channels(proxy=True)
             if channels:
                 out("proxy endpoints: yes (the proxy endpoints work)")
-                return True, channels
+                found["channels"] = channels
+                return True
         except (ISAPIAuthError, ISAPIConnectionError):
             raise
         except ISAPIError:
             pass
-        channels = None
     out("proxy endpoints: no (device type %s)" % (device_type or "unknown"))
-    return False, channels
+    return False
+
+
+def _unless_not_permitted(report, name, check, *args, **kwargs):
+    """Run a check; a refusal for lack of permission (403) fails it, and the run goes on.
+
+    A 403 does not count toward the device's lock of the account, so the other checks,
+    --bad-password and the summary still run. A rejected login (401) is raised.
+    """
+    try:
+        return check(*args, **kwargs)
+    except ISAPIAuthError as err:
+        if stops_the_run(err):
+            raise
+        report.add(name, "FAIL", "not permitted: %s" % _short(err))
+        return None
 
 
 def run(client, channel=None, proxy=None, write=False, path=None, conflicts=False,
@@ -803,14 +834,21 @@ def run(client, channel=None, proxy=None, write=False, path=None, conflicts=Fals
     """
     report = report or Report(out)
     device_type = _device_line(client, out)
-    proxy, channels = detect_proxy(client, proxy, out, device_type)
-    found = check_read(client, report, channel, proxy, out, channels)
+
+    def read():
+        seen = {}
+        chosen = detect_proxy(client, proxy, out, device_type, seen)
+        return chosen, check_read(client, report, channel, chosen, out, seen.get("channels"))
+
+    proxy, found = _unless_not_permitted(report, "read", read) or (proxy, None)
     if found is not None:
         channel, settings, values = found
         if write:
-            check_write(client, report, channel, proxy, settings, path, out, before=values)
+            _unless_not_permitted(report, "write", check_write, client, report, channel, proxy,
+                                  settings, path, out, before=values)
         if conflicts:
-            check_conflicts(client, report, channel, proxy, settings, out)
+            _unless_not_permitted(report, "conflicts", check_conflicts, client, report, channel,
+                                  proxy, settings, out)
     if bad_password:
         check_bad_password(report, out, overrides)
     if not (write or conflicts or bad_password):
@@ -870,7 +908,8 @@ def main(argv=None):
                    args.conflicts or args.all, args.bad_password or args.all,
                    overrides=overrides)
     except ISAPIAuthError as err:
-        print("authentication/permission problem, stopping: " + _describe(err))
+        print("the device rejected the login, stopping (more attempts could lock the account): "
+              + _describe(err))
     except ISAPINotSupportedError as err:
         print("not supported by this device: " + _describe(err))
     except ISAPIError as err:

@@ -535,8 +535,8 @@ class TestISAPIClientRawRequest(unittest.TestCase):
         self.assertEqual(self.client._session.request.call_args[1]["params"], {"a": 1})
 
 
-class TestDeviceInfoAskedOnce(unittest.TestCase):
-    """get_device_info() keeps the answer, and a device that does not have it."""
+class TestDeviceInfoKept(unittest.TestCase):
+    """get_device_info() keeps a real DeviceInfo answer, and nothing else."""
 
     INFO = (
         '<DeviceInfo version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">'
@@ -547,11 +547,10 @@ class TestDeviceInfoAskedOnce(unittest.TestCase):
         client = ISAPIClient(host="192.168.1.100")
         client._auth = MagicMock()
         client._session = MagicMock()
-        responses = []
-        for status, text in answers:
-            response = MagicMock(status_code=status, text=text, headers={"content-type": "application/xml"})
-            responses.append(response)
-        client._session.get.side_effect = responses
+        client._session.get.side_effect = [
+            MagicMock(status_code=status, text=text, headers={"content-type": "application/xml"})
+            for status, text in answers
+        ]
         return client
 
     def test_the_answer_is_kept(self):
@@ -561,34 +560,34 @@ class TestDeviceInfoAskedOnce(unittest.TestCase):
         self.assertEqual(client.get_firmware_version(), "")
         self.assertEqual(client._session.get.call_count, 1)
 
-    def test_an_empty_answer_is_kept(self):
-        for text in ("<DeviceInfo/>", "<Other/>", "not xml"):
+    def test_a_reply_without_device_info_is_not_kept(self):
+        """An HTML page, or a cut-off body from a device that is still booting."""
+        for text in ("<DeviceInfo/>", "<DeviceInfo>text</DeviceInfo>", "<Other/>",
+                     "<html><body>Loading</body></html>", "<DeviceInfo><model>DS-2CD"):
             with self.subTest(text=text):
-                client = self.client((200, text))
+                client = self.client((200, text), (200, self.INFO))
                 self.assertEqual(client.get_device_info(), {})
-                self.assertEqual(client.get_device_model(), "")
-                self.assertEqual(client._session.get.call_count, 1)
-
-    def test_a_device_without_it_is_asked_once(self):
-        client = self.client((404, ""))
-        for _ in range(3):
-            with self.assertRaises(ISAPINotFoundError) as raised:
-                client.get_device_model()
-            self.assertEqual(raised.exception.status_code, 404)
-        self.assertEqual(client._session.get.call_count, 1)
-
-    def test_other_errors_are_asked_again(self):
-        for status, error in ((401, ISAPIAuthError), (403, ISAPIAuthError), (503, ISAPIError)):
-            with self.subTest(status=status):
-                client = self.client((status, ""), (200, self.INFO))
-                with self.assertRaises(error) as raised:
-                    client.get_device_info()
-                self.assertEqual(raised.exception.status_code, status)
-                self.assertNotIsInstance(raised.exception, ISAPINotFoundError)
+                self.assertEqual(client.get_device_model(), "DS-2CD2385G1-I")
                 self.assertEqual(client.get_device_model(), "DS-2CD2385G1-I")
                 self.assertEqual(client._session.get.call_count, 2)
 
-    def test_a_connection_error_is_asked_again(self):
+    def test_errors_are_not_kept(self):
+        """A 404 too: some devices answer it while their web server starts."""
+        for status, error in ((404, ISAPINotFoundError), (401, ISAPIAuthError), (403, ISAPIAuthError),
+                              (503, ISAPIError)):
+            with self.subTest(status=status):
+                client = self.client((status, ""), (status, ""), (200, self.INFO))
+                with self.assertRaises(error) as first:
+                    client.get_device_info()
+                with self.assertRaises(error) as second:
+                    client.get_device_info()
+                self.assertEqual(first.exception.status_code, status)
+                # A new exception each time, so its traceback does not grow.
+                self.assertIsNot(first.exception, second.exception)
+                self.assertEqual(client.get_device_model(), "DS-2CD2385G1-I")
+                self.assertEqual(client._session.get.call_count, 3)
+
+    def test_a_connection_error_is_not_kept(self):
         client = ISAPIClient(host="192.168.1.100")
         client._auth = MagicMock()
         client._session = MagicMock()

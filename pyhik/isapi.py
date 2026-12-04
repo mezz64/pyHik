@@ -364,8 +364,7 @@ class ISAPIClient:
         self._session = requests.Session()
         self._session.verify = verify_ssl
         self._auth: Optional[Union[HTTPBasicAuth, HTTPDigestAuth]] = None
-        self._device_info: Optional[Dict[str, Any]] = None
-        self._device_info_error: Optional[ISAPINotFoundError] = None
+        self._device_info: Dict[str, Any] = {}
         self._capabilities: Optional[DeviceCapabilities] = None
 
     def _detect_auth_method(self) -> None:
@@ -491,28 +490,25 @@ class ISAPIClient:
     def get_device_info(self) -> Dict[str, Any]:
         """Get device information.
 
-        The device is asked once: its answer is kept, even an empty one, and
-        so is a device that does not have it (:class:`ISAPINotFoundError`),
-        for the other device getters too. Any other error is not kept, so
-        the next call asks again: rejected credentials, a refusal for lack
-        of permission, or a connection error may not last.
+        The answer is kept, for the other device getters too, once it is a
+        real ``DeviceInfo`` document. Anything else is not kept, so the next
+        call asks again: an error (a 404 too: some devices answer it while
+        their web server starts), or a reply without a ``DeviceInfo``
+        element, such as an HTML page or a cut-off body from a device that
+        is still booting, which gives an empty dict.
 
         Raises:
             ISAPIConnectionError: Connection failed.
             ISAPIAuthError: 401, or not permitted (403).
-            ISAPINotFoundError: The device does not have it.
+            ISAPINotFoundError: 404.
             ISAPIError: Other errors.
         """
-        if self._device_info_error is not None:
-            raise self._device_info_error
-        if self._device_info is None:
-            try:
-                response = self.request(HTTPMethod.GET, ENDPOINT_DEVICE_INFO)
-            except ISAPINotFoundError as err:
-                self._device_info_error = err
-                raise
+        if not self._device_info:
+            response = self.request(HTTPMethod.GET, ENDPOINT_DEVICE_INFO)
             info = response.get("DeviceInfo") if isinstance(response, dict) else None
-            self._device_info = info if isinstance(info, dict) else {}
+            if not isinstance(info, dict):
+                return {}
+            self._device_info = info
         return self._device_info
 
     def get_device_serial(self) -> str:

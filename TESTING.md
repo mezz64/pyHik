@@ -140,7 +140,8 @@ An account that may not read the device information (403) is carried on from the
 
 A rejected login (401) is not carried on from: the run stops at that request, here as
 everywhere else; a wrong password is not tried again. A missing permission (403) does not count
-toward the device's lock of the account: a setting the check changed is still put back after one.
+toward the device's lock of the account: a setting the check changed is still put back after one,
+that check is reported as failed (`not permitted`), and the other checks and the summary still run.
 
 ## Reporting a problem
 
