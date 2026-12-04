@@ -1918,12 +1918,11 @@ def stream_once(camera, lines):
 
 
 class JsonAlertStreamTestCase(unittest.TestCase):
-    def test_json_event_to_xml(self):
-        xml = hikvision.json_event_to_xml(
+    def test_json_event_to_element(self):
+        tree = hikvision.json_event_to_element(
             '{"eventType": "videoloss", "channelID": 1, "flag": true,'
             ' "empty": null, "bad key": 1,'
             ' "Nested": {"serialNo": 7}, "items": [{"id": 1}, {"id": 2}]}')
-        tree = ET.fromstring(xml)
 
         self.assertEqual(tree.tag, "EventNotificationAlert")
         self.assertEqual(tree.findtext("eventType"), "videoloss")
@@ -1936,9 +1935,44 @@ class JsonAlertStreamTestCase(unittest.TestCase):
         # "bad key" is skipped: it is not a valid element name.
         self.assertEqual(len(tree), 7)
 
-    def test_json_event_to_xml_needs_a_complete_object(self):
-        self.assertIsNone(hikvision.json_event_to_xml('{"eventType": '))
-        self.assertIsNone(hikvision.json_event_to_xml('[1, 2]'))
+    def test_json_event_to_element_needs_a_complete_object(self):
+        self.assertIsNone(hikvision.json_event_to_element('{"eventType": '))
+        self.assertIsNone(hikvision.json_event_to_element('[1, 2]'))
+
+    def test_json_event_to_element_ignores_text_after_the_object(self):
+        tree = hikvision.json_event_to_element(
+            '{"eventType": "videoloss"}--MIME_boundary')
+        self.assertEqual(tree.findtext("eventType"), "videoloss")
+
+    def test_json_event_with_a_control_character_is_handled(self):
+        """Valid JSON that XML text cannot hold still gets through (#148)."""
+        camera = make_camera()
+        stream_once(camera, [
+            b'{"eventType": "videoloss", "deviceName": "Door\\u0001"}'])
+
+        self.assertEqual(camera.watchdog.pet.call_count, 1)
+
+    def test_json_part_with_text_after_its_closing_brace(self):
+        """A boundary run into the last line does not lose the event, nor
+        the next one."""
+        camera = make_camera()
+        stream_once(camera, [
+            b'{', b'"eventType": "videoloss"', b'}--MIME_boundary',
+            b'{"eventType": "videoloss"}'])
+
+        self.assertEqual(camera.watchdog.pet.call_count, 2)
+
+    def test_oversized_json_part_is_dropped(self):
+        """Binary data whose line starts with '{' is not collected for ever:
+        once over the limit it is dropped, and the next part still parses
+        without a boundary in between."""
+        camera = make_camera()
+        stream_once(camera, [
+            b'{' + b'\xff' * 1000,
+            b'x' * (hikvision.JSON_PART_LIMIT + 1),
+            b'{"eventType": "videoloss"}'])
+
+        self.assertEqual(camera.watchdog.pet.call_count, 1)
 
     def test_json_heartbeats_pet_the_watchdog(self):
         """Every videoloss heartbeat in the capture keeps the stream alive."""

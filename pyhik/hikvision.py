@@ -60,21 +60,31 @@ _BROKEN_ALERT_STREAM_DEVICES = [
 # Characters of an eventType-less alert packet written to the debug log.
 UNTYPED_PACKET_LOG_LIMIT = 1000
 
+# Largest JSON alert stream part collected, in characters. Real events are a
+# few hundred; anything longer is not an event (e.g. binary picture data whose
+# line happens to start with '{') and is dropped.
+JSON_PART_LIMIT = 65536
+
 # JSON keys that can be used as XML element names as they are.
 _XML_NAME = re.compile(r'^[A-Za-z_][\w.-]*$')
 
 
-def json_event_to_xml(text):
-    """Convert a JSON alert stream event to EventNotificationAlert XML.
+def json_event_to_element(text):
+    """Convert a JSON alert stream event to an EventNotificationAlert element.
 
     Some devices, such as door stations, send their alert stream as JSON
-    parts instead of XML (#148). Rebuilding the same fields as XML lets
-    process_stream() handle them unchanged. Nested objects become nested
-    elements and lists become repeated elements. Returns None when text is
-    not (yet) a complete JSON object.
+    parts instead of XML (#148). Rebuilding the same fields as XML elements
+    lets process_stream() handle them unchanged. Nested objects become nested
+    elements and lists become repeated elements. Returns None when text does
+    not (yet) start with a complete JSON object.
+
+    The element is returned as is, not as XML text: a JSON string may hold a
+    character XML text cannot (a control character), which would make the
+    whole event fail to parse. Text after the object's closing brace, such as
+    a boundary the device ran into the same line, is ignored.
     """
     try:
-        data = json.loads(text)
+        data, _ = json.JSONDecoder().raw_decode(text)
     except ValueError:
         return None
     if not isinstance(data, dict):
@@ -95,7 +105,7 @@ def json_event_to_xml(text):
 
     root = ET.Element('EventNotificationAlert')
     add(root, data)
-    return ET.tostring(root, encoding='unicode')
+    return root
 
 
 class _StreamCredentialsRefused(Exception):
@@ -1002,15 +1012,20 @@ class HikCamera(object):
                                 # A JSON part (#148): collect lines until
                                 # they parse, then handle it as XML.
                                 json_string += str_line
-                                xml_string = json_event_to_xml(json_string)
-                                if xml_string is not None:
-                                    try:
-                                        tree = ET.fromstring(xml_string)
+                                if len(json_string) > JSON_PART_LIMIT:
+                                    _LOGGING.debug(
+                                        '%s Dropping a JSON part over %d '
+                                        'characters.', self.name,
+                                        JSON_PART_LIMIT)
+                                    json_string = ""
+                                elif '}' in str_line:
+                                    # Only a line with a closing brace can
+                                    # complete the object.
+                                    tree = json_event_to_element(json_string)
+                                    if tree is not None:
                                         self.process_stream(tree, json_string)
                                         self.update_stale()
-                                    except ET.ParseError:
-                                        _LOGGING.warning('JSON event could not be converted.')
-                                    json_string = ""
+                                        json_string = ""
 
                     if kill_event.is_set():
                         # We were asked to stop the thread so lets do so.
