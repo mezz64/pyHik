@@ -10,6 +10,7 @@ from typing import Optional, Sequence
 
 COMMANDS = {
     "checkisapi": "try the ISAPI image settings against a real camera or NVR",
+    "dump": "save a device's documents, for an issue or the test fixtures (read-only)",
 }
 
 

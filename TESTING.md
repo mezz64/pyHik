@@ -140,5 +140,5 @@ stops at that request, here as everywhere else; a wrong password is not tried ag
 Open an issue with the full output of the run (with `-v` for anything that failed), the
 exact command you ran, and whether the setting really changed on the device (its own web
 page shows the truth). [TROUBLESHOOTING.md](TROUBLESHOOTING.md) has the rest: the debug log,
-the device's documents from `python -m pyhik.dump`, and the issue forms for a camera or an
+the device's documents from `python -m pyhik dump`, and the issue forms for a camera or an
 NVR. Do not include the password, serial number or MAC address.

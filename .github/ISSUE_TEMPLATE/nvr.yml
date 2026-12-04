@@ -26,7 +26,7 @@ body:
     id: cameras
     attributes:
       label: Cameras concerned
-      description: For each camera the problem is about, its channel number on the NVR, its model and its firmware (`device-<model>.txt` from `python -m pyhik.dump` lists them). Also say how it is added to the NVR (Hikvision protocol or ONVIF), and whether it is on the NVR's PoE ports.
+      description: For each camera the problem is about, its channel number on the NVR, its model and its firmware (`device-<model>.txt` from `python -m pyhik dump` lists them). Also say how it is added to the NVR (Hikvision protocol or ONVIF), and whether it is on the NVR's PoE ports.
       placeholder: |
         Channel 2: DS-2CD2385G1-I, V5.6.5 build 190923, Hikvision protocol, PoE port
     validations:
@@ -81,9 +81,9 @@ body:
   - type: textarea
     id: files
     attributes:
-      label: Files from python -m pyhik.dump
+      label: Files from python -m pyhik dump
       description: |
-        Run `python -m pyhik.dump` against the NVR (it saves every camera on it; `--channel 2` for one), add `--with-events --stream` for a problem with events, zip the folder it prints, and drag the zip here. For an image setting, paste the output of `python -m pyhik checkisapi --channel <N>` too.
+        Run `python -m pyhik dump` against the NVR (it saves every camera on it; `--channel 2` for one), add `--with-events --stream` for a problem with events, zip the folder it prints, and drag the zip here. For an image setting, paste the output of `python -m pyhik checkisapi --channel <N>` too.
   - type: checkboxes
     id: private
     attributes:

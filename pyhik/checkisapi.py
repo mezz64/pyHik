@@ -109,7 +109,7 @@ def settings_from_env(password=None, host=None, port=None, username=None, ssl=No
     missing = []
     if not (host or os.environ.get("CAMERA_HOST")):
         missing.append("CAMERA_HOST (or --host)")
-    if not os.environ.get("CAMERA_PASSWORD"):
+    if password is None and not os.environ.get("CAMERA_PASSWORD"):
         missing.append("CAMERA_PASSWORD")
     if missing:
         sys.exit("Set these first: " + ", ".join(missing)

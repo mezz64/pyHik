@@ -73,9 +73,9 @@ body:
   - type: textarea
     id: files
     attributes:
-      label: Files from python -m pyhik.dump
+      label: Files from python -m pyhik dump
       description: |
-        Run `python -m pyhik.dump` (add `--with-events --stream` for a problem with events), zip the folder it prints, and drag the zip here. For an image setting, paste the output of `python -m pyhik checkisapi` too.
+        Run `python -m pyhik dump` (add `--with-events --stream` for a problem with events), zip the folder it prints, and drag the zip here. For an image setting, paste the output of `python -m pyhik checkisapi` too.
   - type: checkboxes
     id: private
     attributes:

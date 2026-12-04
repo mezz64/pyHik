@@ -9,7 +9,7 @@ ask `checkisapi` to try a change:
 
 | Tool | What it gives | Changes the device? |
 |---|---|---|
-| `python -m pyhik.dump` | the documents pyhik reads from the device, saved to files: image settings, and with options the event documents and the live event stream | No |
+| `python -m pyhik dump` | the documents pyhik reads from the device, saved to files: image settings, and with options the event documents and the live event stream | No |
 | `python -m pyhik checkisapi` | a check of the image settings code against the device, with a summary | Not without `--write`, `--conflicts` or `--all` ([TESTING.md](TESTING.md)) |
 
 ## 1. Turn on the debug log
@@ -64,14 +64,18 @@ To report a problem with a camera or NVR model, or to add it to the test fixture
 documents pyhik reads from it:
 
 ```bash
-python -m pyhik.dump
+python -m pyhik dump
 ```
 
-It asks for the hostname or IP address, the username and the password (the password is not
-shown as you type it). It then reads the device type and saves, for a camera or for each
-camera behind an NVR, the image capabilities and current values documents exactly as the
-device sends them, plus the channel list. Only read requests are sent; nothing on the device
-is changed.
+It takes the device and the login from the same environment variables as
+`python -m pyhik checkisapi` ([TESTING.md](TESTING.md)): `CAMERA_HOST`, `CAMERA_USERNAME`
+(default `admin`), `CAMERA_PASSWORD`, and optionally `CAMERA_PORT`, `CAMERA_SSL=1` and
+`CAMERA_VERIFY_SSL=0`. In a terminal, it asks for what is missing (the password is not shown
+as you type it). It then decides, as `checkisapi` does, whether the device is a camera or an
+NVR (from its device type, else from which image endpoints answer), and saves, for a camera
+or for each camera behind an NVR, the image capabilities and current values documents
+exactly as the device sends them, plus the channel list. Only read requests are sent;
+nothing on the device is changed.
 
 The files go to a new folder in the current directory, named after the device and the time,
 for example:
@@ -103,23 +107,31 @@ For a problem with events (motion, line crossing, a door station's calls, ...), 
 
 In these event files, IP and MAC addresses, user names, passwords, channel names and card or
 employee numbers are replaced with `REDACTED`, in XML and in JSON, and pictures attached to
-events are left out (their part stays, empty). The image documents are saved unchanged: they
-hold settings only.
+events are left out, up to the stream's next boundary line (their part stays, empty). The
+image documents are saved unchanged: they hold settings only.
 
-Options: `--host`, `--username`, `--port`, `--ssl`, `--no-verify`, `--channel ID`
-(repeatable), `--nvr` / `--camera` (normally detected), `--with-events`,
-`--stream [SECONDS]`, `--output FOLDER` (instead of the new folder). The password can also
-come from the `PYHIK_PASSWORD` environment variable. The exit code is 0 when everything was
-saved, 1 when some documents could not be read and 2 when the device could not be reached
-or refused the login.
+A document that cannot be read, or that gets no answer (a camera that is offline on one
+channel of an NVR, for example), is listed under `not read` in `device-<model>.txt`, and the
+others are still saved. A rejected login (401) stops it at once, as more attempts could lock
+the account.
+
+Options: `--host`, `--username`, `--port`, `--ssl`, `--no-verify` (they win over the
+environment variables), `--channel ID` (repeatable), `--nvr` / `--camera` (normally
+detected), `--with-events`, `--stream [SECONDS]`, `--output FOLDER` (instead of the new
+folder). `python -m pyhik.dump` works too. The exit code is 0 when everything was saved, 1
+when some documents could not be read and 2 when the device could not be reached or refused
+the login.
 
 Run it with a Python that has pyhik installed: `pip install pyhik` is enough, or the
 environment of the program that uses pyhik (its virtual environment or container), so that
 it is the same pyhik version.
 
 In Home Assistant, whose Hikvision integration installs pyhik, once it uses a pyhik release
-that includes this module: `docker exec -it homeassistant python -m pyhik.dump`. The folder
-is then created in the container's current directory, normally `/config`.
+that includes this module: `docker exec -it homeassistant python -m pyhik dump`. The folder
+is then created in the container's current directory, normally `/config`. Without a
+terminal (`docker exec` without `-it`), give the device and the password in the environment
+instead, for example
+`docker exec -e CAMERA_HOST=192.168.1.64 -e CAMERA_PASSWORD="$CAMERA_PASSWORD" homeassistant python -m pyhik dump`.
 
 ## 3. Check the image settings
 
@@ -142,7 +154,7 @@ issue.
 3. What you did, what you expected, and what happened. For a setting, whether it really
    changed on the device: its own web page shows the truth.
 4. The debug log around the problem (section 1).
-5. The files from `python -m pyhik.dump` (section 2), zipped: drag the zip into the issue.
+5. The files from `python -m pyhik dump` (section 2), zipped: drag the zip into the issue.
    For an image setting, the output of `python -m pyhik checkisapi` (section 3).
 
 Before you send anything, look through it: remove host names, IP addresses, user names and
@@ -151,7 +163,7 @@ or a MAC address.
 
 ## 5. Add a model to the test fixtures
 
-The files `python -m pyhik.dump` saves can be added to `test/fixtures/` in a pull request, as
+The files `python -m pyhik dump` saves can be added to `test/fixtures/` in a pull request, as
 they are (the files from an issue are welcome too, if you agree to that):
 
 | File | What it is |

@@ -1,4 +1,4 @@
-"""Tests for python -m pyhik.dump."""
+"""Tests for python -m pyhik dump."""
 
 from pathlib import Path
 import tempfile
@@ -14,7 +14,6 @@ from pyhik.dump import (
     EXIT_PARTIAL,
     clean_stream,
     dump,
-    is_nvr,
     main,
     parse_channel_ids,
     parse_device_info,
@@ -22,9 +21,10 @@ from pyhik.dump import (
     record_stream,
     redact,
     safe_name,
+    stream_boundary,
     strip_pictures,
 )
-from pyhik.isapi import ISAPIConnectionError, RawResponse
+from pyhik.isapi import ISAPIClient, ISAPIConnectionError, RawResponse
 from test.test_hikvision import make_camera, stream_once
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -53,7 +53,14 @@ NOT_SUPPORTED = b"<ResponseStatus><statusCode>4</statusCode><subStatusCode>notSu
 
 
 class FakeClient:
-    """Answers GET requests from a {path: (status, body)} table; 404 otherwise."""
+    """Answers GET requests from a {path: (status, body)} table; 404 otherwise.
+
+    An exception in the table is raised instead, as a timeout would be.
+    """
+
+    # The client's own error mapping, as checkisapi.detect_proxy sees it.
+    _get_raw_ok = ISAPIClient._get_raw_ok
+    _raise_if_unauthorized = staticmethod(ISAPIClient._raise_if_unauthorized)
 
     def __init__(self, routes):
         self.routes = routes
@@ -62,8 +69,14 @@ class FakeClient:
 
     def request_raw(self, method, endpoint, body=None, params=None):
         self.requests.append((method, endpoint, body))
-        status, content = self.routes.get(endpoint, (404, NOT_SUPPORTED))
+        answer = self.routes.get(endpoint, (404, NOT_SUPPORTED))
+        if isinstance(answer, Exception):
+            raise answer
+        status, content = answer
         return RawResponse(status, content)
+
+    def paths(self):
+        return [endpoint for _, endpoint, _ in self.requests]
 
     def close(self):
         self.closed = True
@@ -234,6 +247,97 @@ class TestNvr(DumpTestCase):
         self.run_dump(client, proxy=False)
         self.assertIn(("GET", "/ISAPI/Image/channels", None), client.requests)
 
+    def test_a_recorder_that_does_not_say_nvr(self):
+        """As checkisapi decides: the camera endpoints, then the proxy ones."""
+        for info in (device_info(b"DS-7608NXI-K2", b"HVR"), device_info(b"DS-7608NXI-K2", b"IPC"),
+                     b"<html>starting</html>"):
+            with self.subTest(info=info[-40:]):
+                routes = self.routes()
+                routes["/ISAPI/System/deviceInfo"] = (200, info)
+                routes["/ISAPI/Image/channels"] = (503, b"<ResponseStatus><subStatusCode>serviceUnavailable"
+                                                         b"</subStatusCode></ResponseStatus>")
+                client = FakeClient(routes)
+                self.assertEqual(self.run_dump(client), EXIT_PARTIAL, "channel 2 only, as before")
+                self.assertIn("proxy endpoints: yes (the proxy endpoints work)", self.messages)
+                if info.startswith(b"<html>"):
+                    self.assertTrue(any(m.startswith("device type: unknown (could not read it: ")
+                                        for m in self.messages), self.messages)
+                self.assertTrue(any(name.startswith("image_values-") and name.endswith("-ch1.xml")
+                                    for name in self.files()))
+                # Each channel list is read once, and the one the detection read is saved.
+                self.assertEqual(client.paths().count("/ISAPI/ContentMgmt/ImageProxy/channels"), 1)
+                self.assertEqual(client.paths().count("/ISAPI/Image/channels"), 1)
+                self.assertEqual(client.paths().count("/ISAPI/System/deviceInfo"), 1)
+                self.messages.clear()
+
+    def test_a_device_that_lists_no_channel_at_all(self):
+        routes = self.routes()
+        routes["/ISAPI/System/deviceInfo"] = (200, device_info(b"X", b"IPC"))
+        del routes["/ISAPI/ContentMgmt/ImageProxy/channels"]
+        client = FakeClient(routes)
+        self.assertEqual(self.run_dump(client), EXIT_PARTIAL)
+        summary = (self.output / "device-X.txt").read_text()
+        self.assertIn("not read: /ISAPI/Image/channels (HTTP 404 (notSupport))", summary)
+        self.assertEqual(client.paths().count("/ISAPI/Image/channels"), 1, "not asked again")
+
+    def test_an_offline_camera_does_not_stop_the_dump(self):
+        """One channel times out: noted under "not read", the others saved, the summary written."""
+        routes = self.routes()
+        routes["/ISAPI/ContentMgmt/ImageProxy/channels"] = (200, channel_list("1", "2", "3"))
+        routes["/ISAPI/ContentMgmt/ImageProxy/channels/2/capabilities"] = ISAPIConnectionError("Read timed out")
+        routes["/ISAPI/ContentMgmt/ImageProxy/channels/3/capabilities"] = (200, CAPS)
+        routes["/ISAPI/ContentMgmt/ImageProxy/channels/3"] = (200, VALUES)
+        client = FakeClient(routes)
+        self.assertEqual(self.run_dump(client), EXIT_PARTIAL)
+        self.assertIn("image_values-DS-7608NXI-K2-ch3.xml", self.files())
+        summary = (self.output / "device-DS-7608NXI-K2.txt").read_text()
+        self.assertIn("not read: /ISAPI/ContentMgmt/ImageProxy/channels/2/capabilities (no answer (Read timed out))",
+                      summary)
+        self.assertIn("not read: /ISAPI/ContentMgmt/ImageProxy/channels/2 (skipped: the channel did not answer)",
+                      summary)
+        self.assertNotIn("/ISAPI/ContentMgmt/ImageProxy/channels/2", client.paths())
+
+    def test_no_answer_anywhere_after_the_device_info(self):
+        routes = self.routes()
+        routes["/ISAPI/ContentMgmt/InputProxy/channels"] = ISAPIConnectionError("Read timed out")
+        routes["/ISAPI/Event/triggers"] = ISAPIConnectionError("Read timed out")
+        client = FakeClient(routes)
+        self.assertEqual(self.run_dump(client, with_events=True), EXIT_PARTIAL)
+        summary = (self.output / "device-DS-7608NXI-K2.txt").read_text()
+        self.assertIn("camera models: not read (no answer)", summary)
+        # Once: for the event documents, where the video channel list is not optional.
+        self.assertEqual(summary.count("not read: /ISAPI/ContentMgmt/InputProxy/channels"), 1)
+        self.assertIn("not read: /ISAPI/Event/triggers (no answer (Read timed out))", summary)
+        self.assertNotIn("/Event/triggers", client.paths(), "the next endpoint would wait as long")
+
+    def test_a_rejected_login_on_the_way_stops_at_once(self):
+        routes = self.routes()
+        routes["/ISAPI/ContentMgmt/ImageProxy/channels/1"] = (401, b"")
+        client = FakeClient(routes)
+        self.assertEqual(self.run_dump(client, with_events=True, stream_seconds=5,
+                                       open_stream=lambda e, t: self.fail("stream opened")), EXIT_FAILED)
+        self.assertEqual(client.paths()[-1], "/ISAPI/ContentMgmt/ImageProxy/channels/1")
+        summary = (self.output / "device-DS-7608NXI-K2.txt").read_text()
+        self.assertIn("stopped: the device rejected the login at /ISAPI/ContentMgmt/ImageProxy/channels/1 "
+                      "(HTTP 401)", summary)
+
+    def test_a_channel_list_that_is_not_permitted(self):
+        routes = camera_routes(device_info(b"X", b"IPC"))
+        routes["/ISAPI/Image/channels"] = (403, b"<ResponseStatus><subStatusCode>lowPrivilege</subStatusCode>"
+                                                b"</ResponseStatus>")
+        client = FakeClient(routes)
+        self.assertEqual(self.run_dump(client), EXIT_PARTIAL)
+        self.assertIn("not read: /ISAPI/Image/channels (HTTP 403 (lowPrivilege))",
+                      (self.output / "device-X.txt").read_text())
+
+    def test_a_rejected_login_while_detecting_writes_nothing(self):
+        routes = camera_routes(device_info(b"X", b"IPC"))
+        routes["/ISAPI/Image/channels"] = (401, b"")
+        client = FakeClient(routes)
+        self.assertEqual(self.run_dump(client), EXIT_FAILED)
+        self.assertFalse(self.output.exists())
+        self.assertEqual(client.paths(), ["/ISAPI/System/deviceInfo", "/ISAPI/Image/channels"])
+
     def test_nvr_without_a_channel_list_reads_nothing(self):
         routes = self.routes()
         del routes["/ISAPI/ContentMgmt/ImageProxy/channels"]
@@ -286,11 +390,12 @@ def multipart(*parts):
 
 
 class FakeStream:
-    def __init__(self, status=200, chunks=(), error=None):
+    def __init__(self, status=200, chunks=(), error=None, content_type="multipart/mixed; boundary=boundary"):
         self.status_code = status
         self.chunks = list(chunks)
         self.error = error
         self.closed = False
+        self.headers = {"Content-Type": content_type}
 
     def iter_content(self, chunk_size=None):
         yield from self.chunks
@@ -450,6 +555,27 @@ class TestStream(DumpTestCase):
         self.assertEqual([e for e, _ in opened], list(streams))
         self.assertTrue(streams["/ISAPI/Event/notification/alertStream"].closed)
 
+    def test_a_stream_that_gets_no_answer(self):
+        def opener(endpoint, timeout):
+            raise ISAPIConnectionError("Cannot open the event stream: timed out")
+
+        code = self.run_dump(FakeClient(camera_routes()), stream_seconds=5, open_stream=opener)
+        self.assertEqual(code, EXIT_PARTIAL)
+        self.assertIn("not read: event stream (no answer (Cannot open the event stream: timed out))",
+                      (self.output / "device-DS-2CD2385G1-I.txt").read_text())
+
+    def test_the_boundary_of_the_stream_header(self):
+        """A picture whose bytes hold a short marker is left out up to the real boundary."""
+        # It opens with a preamble, not the boundary: the header gives it.
+        body = (b"preamble\r\n--MIME\r\nContent-Type: image/jpeg\r\n\r\n\xff\xd8 face \r\n--x \xff\xd9\r\n--MIME\r\n"
+                b"Content-Type: application/xml\r\n\r\n" + alert() + b"\r\n--MIME\r\n")
+        code, _ = self.run_stream(FakeStream(chunks=[body], content_type="multipart/mixed; boundary=MIME"))
+        self.assertEqual(code, EXIT_OK)
+        saved = (self.output / "alert_stream-DS-2CD2385G1-I.txt").read_bytes()
+        self.assertNotIn(b"face", saved)
+        self.assertIn(b"Content-Type: image/jpeg\r\n\r\n\r\n--MIME\r\n", saved)
+        self.assertIn(b"<eventType>VMD</eventType>", saved)
+
     def test_stream_that_cannot_be_opened(self):
         code, _ = self.run_stream(FakeStream(401))
         self.assertEqual(code, EXIT_PARTIAL)
@@ -467,10 +593,11 @@ class TestStream(DumpTestCase):
     def test_recording_stops_after_the_given_time(self):
         times = iter([0, 10, 61, 70])
         stream = FakeStream(chunks=[alert(), alert(), alert(), alert()])
-        content, used = record_stream(lambda e, t: stream, 60, clock=lambda: next(times))
+        content, used, content_type = record_stream(lambda e, t: stream, 60, clock=lambda: next(times))
         # Started at 0; the second chunk arrives at 61, past the end.
         self.assertEqual(content.count(b"<EventNotificationAlert"), 2)
         self.assertEqual(used, "/ISAPI/Event/notification/alertStream")
+        self.assertEqual(content_type, "multipart/mixed; boundary=boundary")
         self.assertTrue(stream.closed)
 
 
@@ -487,12 +614,6 @@ def events_read_by_pyhik(stream):
 
 
 class TestHelpers(unittest.TestCase):
-    def test_is_nvr(self):
-        for device_type, expected in (("NVR", True), ("DVR", True), ("HybirdNVR", True),
-                                      ("IPCamera", False), ("IPDome", False), ("", False)):
-            with self.subTest(device_type=device_type):
-                self.assertEqual(is_nvr(device_type), expected)
-
     def test_safe_name(self):
         self.assertEqual(safe_name("DS-2CD2385G1-I"), "DS-2CD2385G1-I")
         self.assertNotIn("/", safe_name("../../etc/passwd"))
@@ -524,15 +645,29 @@ class TestHelpers(unittest.TestCase):
         )
 
     def test_strip_pictures(self):
+        xml = (b"application/xml", alert())
+        jpeg = b"\xff\xd8\xff\xe0 face \r\n--x\r\n-- \r\n--bound\r\n--boundaryish\r\n plate \xff\xd9"
         cases = (
-            ("one picture", multipart((b"application/xml", alert()), (b"IMAGE/JPEG", b"\x00\xff\r\n--x")),
-             1, b"Content-Type: IMAGE/JPEG\r\nContent-Length: 0\r\n\r\n\r\n"),
-            ("an empty picture part", multipart((b"image/jpeg", b"")), 0, b"Content-Length: 0\r\n\r\n\r\n"),
-            ("no length: up to the boundary",
-             b"--b\r\nContent-Type: image/jpeg\r\n\r\n\xff\xd8\xff\r\n--b\r\n" + alert(), 1,
-             b"Content-Type: image/jpeg\r\n\r\n\r\n--b\r\n<EventNotificationAlert"),
-            ("cut off at the end", b"--b\r\nContent-Type: image/jpeg\r\nContent-Length: 900\r\n\r\n\xff\xd8", 1,
-             b"Content-Length: 0\r\n\r\n"),
+            ("one picture, then an event", multipart(xml, (b"IMAGE/JPEG", jpeg), xml), 1,
+             b"Content-Type: IMAGE/JPEG\r\nContent-Length: 0\r\n\r\n\r\n--boundary\r\n"),
+            # Its bytes hold short markers: the picture still ends at the real boundary line.
+            ("no length", b"--boundary\r\nContent-Type: image/jpeg\r\n\r\n" + jpeg + b"\r\n--boundary\r\n"
+             + alert(), 1, b"Content-Type: image/jpeg\r\n\r\n\r\n--boundary\r\n<EventNotificationAlert"),
+            ("a length shorter than the picture",
+             b"--boundary\r\nContent-Type: image/jpeg\r\nContent-Length: 4\r\n\r\n" + jpeg
+             + b"\r\n--boundary--\r\n", 1, b"Content-Length: 0\r\n\r\n\r\n--boundary--\r\n"),
+            ("an empty picture part", multipart((b"image/jpeg", b""), xml), 0,
+             b"image/jpeg\r\nContent-Length: 0\r\n\r\n\r\n--boundary\r\n"),
+            # As in #157's door station stream: no picture, but a line of the device's own.
+            ("length 0 and the device's own text",
+             b"--boundary\r\nContent-Type: image/jpeg\nContent-Length: 0\r\n\r\n"
+             b"Content-Type: multipart/form-data; boundary=boundary\r\n--boundary\r\n" + alert(), 0,
+             b"Content-Length: 0\r\n\r\nContent-Type: multipart/form-data; boundary=boundary\r\n--boundary"),
+            ("length 0, and a picture all the same",
+             b"--boundary\r\nContent-Type: image/jpeg\r\nContent-Length: 0\r\n\r\n" + jpeg
+             + b"\r\n--boundary\r\n", 1, b"Content-Length: 0\r\n\r\n\r\n--boundary\r\n"),
+            ("cut off at the end", b"--boundary\r\nContent-Type: image/jpeg\r\nContent-Length: 900\r\n\r\n"
+             + jpeg, 1, b"Content-Length: 0\r\n\r\n"),
             ("headers before the type", b"--b\r\nContent-Disposition: form-data; name=\"Picture\"\r\n"
              b"Content-Type: image/jpeg\r\nContent-Length: 2\r\n\r\nab\r\n--b--", 1,
              b'name="Picture"\r\nContent-Type: image/jpeg\r\nContent-Length: 0\r\n\r\n\r\n--b--'),
@@ -542,8 +677,33 @@ class TestHelpers(unittest.TestCase):
                 stripped, count = strip_pictures(stream)
                 self.assertEqual(count, pictures)
                 self.assertIn(kept, stripped)
-                self.assertNotIn(b"\xff", stripped)
+                for private in (b"\xff", b"face", b"plate"):
+                    self.assertNotIn(private, stripped)
         self.assertEqual(strip_pictures(alert()), (alert(), 0))
+
+    def test_strip_pictures_with_the_boundary_of_the_header(self):
+        # The stream does not open with its boundary: the header gives it.
+        stream = (b"Content-Type: image/jpeg\r\n\r\n\xff\xd8 face \r\n--x \xff\xd9\r\n--MIME_boundary\r\n"
+                  + alert())
+        stripped, count = strip_pictures(stream, b"MIME_boundary")
+        self.assertEqual(count, 1)
+        self.assertEqual(stripped, b"Content-Type: image/jpeg\r\n\r\n\r\n--MIME_boundary\r\n" + alert())
+
+    def test_strip_pictures_without_a_boundary(self):
+        # Nothing says where a picture without a length ends: the rest goes with it.
+        stream = b"Content-Type: image/jpeg\r\n\r\n\xff\xd8 face \r\n--x " + alert()
+        self.assertEqual(strip_pictures(stream), (b"Content-Type: image/jpeg\r\n\r\n", 1))
+        stream = b"Content-Type: image/jpeg\r\nContent-Length: 4\r\n\r\n\xff\xd8\xff\xd9" + alert()
+        self.assertEqual(strip_pictures(stream),
+                         (b"Content-Type: image/jpeg\r\nContent-Length: 0\r\n\r\n" + alert(), 1))
+
+    def test_stream_boundary(self):
+        for header, boundary in (("multipart/mixed; boundary=boundary", b"boundary"),
+                                 ('multipart/mixed; Boundary="MIME_boundary"; charset=UTF-8', b"MIME_boundary"),
+                                 ("multipart/form-data;boundary=abc;x=1", b"abc"),
+                                 ("application/xml", None), ("", None)):
+            with self.subTest(header=header):
+                self.assertEqual(stream_boundary(header), boundary)
 
     def test_clean_stream(self):
         cleaned, events, pictures, is_json = clean_stream(JSON_STREAM)
@@ -567,6 +727,8 @@ class TestHelpers(unittest.TestCase):
 
 
 class TestMain(unittest.TestCase):
+    """The same environment variables as checkisapi; asked in a terminal only."""
+
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.output = str(Path(self._tmp.name) / "out")
@@ -574,33 +736,58 @@ class TestMain(unittest.TestCase):
     def tearDown(self):
         self._tmp.cleanup()
 
-    def test_prompts_and_reads_the_password_without_echo(self):
+    def run_main(self, args, env, tty=False, typed=(), password="secret"):
         fake = FakeClient(camera_routes())
-        with patch("builtins.input", side_effect=["192.168.1.10", "admin"]) as ask, \
-                patch.object(dump_module.getpass, "getpass", return_value="secret") as secret, \
-                patch.dict("os.environ", {}, clear=True), \
+        with patch("builtins.input", side_effect=list(typed)) as ask, \
+                patch.object(dump_module.getpass, "getpass", return_value=password) as secret, \
+                patch.object(dump_module.sys.stdin, "isatty", return_value=tty), \
+                patch.dict("os.environ", env, clear=True), \
                 patch.object(dump_module, "ISAPIClient", return_value=fake) as client_cls, \
                 patch("builtins.print"):
-            self.assertEqual(main(["--output", self.output]), EXIT_OK)
-        self.assertEqual(
-            [call.args[0] for call in ask.call_args_list],
-            ["Hostname or IP address: ", "Username: "],
-        )
-        secret.assert_called_once()
-        client_cls.assert_called_once_with("192.168.1.10", 80, "admin", "secret", False, True)
-        self.assertTrue(fake.closed)
+            code = main(args + ["--output", self.output])
+        return code, fake, client_cls, ask, secret
 
-    def test_arguments_and_password_from_the_environment(self):
-        fake = FakeClient(camera_routes())
-        with patch("builtins.input") as ask, \
-                patch.object(dump_module.getpass, "getpass") as secret, \
-                patch.dict("os.environ", {"PYHIK_PASSWORD": "env-secret"}), \
-                patch.object(dump_module, "ISAPIClient", return_value=fake) as client_cls, \
-                patch("builtins.print"):
-            main(["--host", "cam", "--username", "viewer", "--ssl", "--no-verify", "--output", self.output])
+    def test_the_environment_of_checkisapi(self):
+        env = {"CAMERA_HOST": "cam", "CAMERA_USERNAME": "viewer", "CAMERA_PASSWORD": "env-secret",
+               "CAMERA_SSL": "1", "CAMERA_VERIFY_SSL": "0"}
+        code, fake, client_cls, ask, secret = self.run_main([], env, tty=True)
+        self.assertEqual(code, EXIT_OK)
         ask.assert_not_called()
         secret.assert_not_called()
-        client_cls.assert_called_once_with("cam", 443, "viewer", "env-secret", True, False)
+        client_cls.assert_called_once_with(host="cam", port=443, username="viewer", password="env-secret",
+                                           ssl=True, verify_ssl=False)
+        self.assertTrue(fake.closed)
+
+    def test_options_win_over_the_environment(self):
+        env = {"CAMERA_HOST": "cam", "CAMERA_PASSWORD": "env-secret", "CAMERA_PORT": "8080"}
+        _, _, client_cls, _, _ = self.run_main(
+            ["--host", "other", "--username", "u", "--port", "81", "--ssl", "--no-verify"], env)
+        client_cls.assert_called_once_with(host="other", port=81, username="u", password="env-secret",
+                                           ssl=True, verify_ssl=False)
+
+    def test_what_is_missing_is_asked_in_a_terminal(self):
+        code, _, client_cls, ask, secret = self.run_main([], {}, tty=True, typed=["192.168.1.10", ""])
+        self.assertEqual(code, EXIT_OK)
+        self.assertEqual([call.args[0] for call in ask.call_args_list],
+                         ["Hostname or IP address: ", "Username [admin]: "])
+        secret.assert_called_once()
+        client_cls.assert_called_once_with(host="192.168.1.10", port=80, username="admin", password="secret",
+                                           ssl=False, verify_ssl=True)
+
+    def test_without_a_terminal_nothing_is_asked(self):
+        """docker exec without -it: a message, not EOFError."""
+        for env in ({}, {"CAMERA_HOST": "cam"}, {"CAMERA_PASSWORD": "x"}):
+            with self.subTest(env=env):
+                code, _, client_cls, ask, secret = self.run_main([], env)
+                self.assertEqual(code, EXIT_FAILED)
+                ask.assert_not_called()
+                secret.assert_not_called()
+                client_cls.assert_not_called()
+
+    def test_an_empty_password_is_refused(self):
+        code, _, client_cls, _, _ = self.run_main(["--host", "cam"], {}, tty=True, typed=["u"], password="")
+        self.assertEqual(code, EXIT_FAILED)
+        client_cls.assert_not_called()
 
     def test_unreachable_device(self):
         class Unreachable(FakeClient):
@@ -609,9 +796,9 @@ class TestMain(unittest.TestCase):
 
         fake = Unreachable({})
         with patch.object(dump_module, "ISAPIClient", return_value=fake), \
-                patch.dict("os.environ", {"PYHIK_PASSWORD": "x"}), \
+                patch.dict("os.environ", {"CAMERA_HOST": "cam", "CAMERA_PASSWORD": "x"}, clear=True), \
                 patch("builtins.print") as out:
-            self.assertEqual(main(["--host", "cam", "--username", "u", "--output", self.output]), EXIT_FAILED)
+            self.assertEqual(main(["--output", self.output]), EXIT_FAILED)
         self.assertTrue(fake.closed)
         self.assertIn("Could not reach cam", out.call_args.args[0])
 
@@ -624,24 +811,25 @@ class TestMain(unittest.TestCase):
         )
         for extra, with_events, seconds in cases:
             with self.subTest(extra=extra), \
-                    patch.dict("os.environ", {"PYHIK_PASSWORD": "x"}), \
+                    patch.dict("os.environ", {"CAMERA_HOST": "cam", "CAMERA_PASSWORD": "x"}, clear=True), \
                     patch.object(dump_module, "ISAPIClient", return_value=FakeClient({})), \
                     patch.object(dump_module, "dump", return_value=EXIT_OK) as run:
-                main(["--host", "cam", "--username", "u", "--output", self.output] + extra)
+                main(["--output", self.output] + extra)
                 self.assertEqual(run.call_args.kwargs["with_events"], with_events)
                 self.assertEqual(run.call_args.kwargs["stream_seconds"], seconds)
 
     def test_stream_needs_positive_seconds(self):
         with patch("sys.stderr"), self.assertRaises(SystemExit):
-            main(["--host", "cam", "--username", "u", "--stream", "0"])
+            main(["--host", "cam", "--stream", "0"])
 
-    def test_missing_host_is_refused(self):
-        with patch("builtins.input", side_effect=["", "admin"]), \
-                patch.dict("os.environ", {"PYHIK_PASSWORD": "x"}), \
-                patch.object(dump_module, "ISAPIClient") as client_cls, \
-                patch("builtins.print"):
-            self.assertEqual(main([]), EXIT_FAILED)
-        client_cls.assert_not_called()
+    def test_a_command_of_python_m_pyhik(self):
+        """python -m pyhik dump, next to python -m pyhik checkisapi."""
+        from pyhik import __main__ as commands
+
+        self.assertIn("dump", commands.COMMANDS)
+        with patch.object(dump_module, "main", return_value=EXIT_OK) as run:
+            self.assertEqual(commands.main(["dump", "--with-events"]), EXIT_OK)
+        run.assert_called_once_with(["--with-events"])
 
 
 if __name__ == "__main__":
