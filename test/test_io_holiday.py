@@ -1,5 +1,6 @@
 """Alarm inputs and outputs, and holiday mode."""
 
+import re
 import unittest
 from unittest.mock import MagicMock
 from urllib.parse import urlparse
@@ -494,14 +495,6 @@ class TestHoliday(unittest.TestCase):
         with self.assertRaises(ISAPIAuthError):
             client_for(FakeDevice({HOL: (401, "")})).get_holidays()
 
-    def test_enable_one_through_its_own_endpoint(self):
-        device = FakeDevice({f"{HOL}/2": (200, ONE_HOLIDAY)})
-        result = client_for(device).set_holiday_enabled("2", False)
-        self.assertTrue(result.success)
-        (path, body), = device.puts
-        self.assertEqual(path, f"{HOL}/2")
-        self.assertEqual(body, ONE_HOLIDAY.replace("<enabled>true</enabled>", "<enabled>false</enabled>"))
-
     def test_enable_one_in_the_list(self):
         # No endpoint of its own: the list, with only its flag changed.
         device = FakeDevice()
@@ -516,7 +509,7 @@ class TestHoliday(unittest.TestCase):
         self.assertEqual([h.enabled for h in client.get_holidays()], [False, False])
 
     def test_id_given_as_a_number(self):
-        # In the list too, the ID is compared as text.
+        # The ID is compared as text.
         device = FakeDevice()
         client = client_for(device)
         self.assertTrue(client.set_holiday_enabled(2, False).success)
@@ -524,10 +517,16 @@ class TestHoliday(unittest.TestCase):
         self.assertEqual(path, HOL)
         self.assertIn("<id>2</id>\n<enabled>false</enabled>", body)
         self.assertIn("<id>1</id>\n<enabled>false</enabled>", body)
-        # And through its own endpoint.
-        device = FakeDevice({f"{HOL}/2": (200, ONE_HOLIDAY)})
-        self.assertTrue(client_for(device).set_holiday_enabled(2, False).success)
-        self.assertEqual(device.puts[0][0], f"{HOL}/2")
+
+    def test_only_the_list_is_asked(self):
+        """Not /ISAPI/System/Holidays/<id>, even on a device that answers it."""
+        for answer in ((200, ONE_HOLIDAY), (405, ""), (400, status(6, "badParameters", 400)),
+                       (403, "")):
+            with self.subTest(answer=answer):
+                device = FakeDevice({f"{HOL}/1": answer})
+                client = client_for(device)
+                self.assertTrue(client.set_holiday_enabled("1", True).success)
+                self.assertEqual(self.asked(client), [("GET", HOL), ("PUT", HOL)])
 
     def test_only_that_holiday_changes_in_the_list(self):
         device = FakeDevice({HOL: (200, SLOTS)})
@@ -544,13 +543,9 @@ class TestHoliday(unittest.TestCase):
 
     def test_already_so_read_as_the_read_does(self):
         doc = HOLIDAYS.replace("<enabled>true</enabled>", "<enabled> TRUE </enabled>")
-        one = ONE_HOLIDAY.replace("<enabled>true</enabled>", "<enabled>True</enabled>")
-        for documents in ({HOL: (200, doc)}, {f"{HOL}/2": (200, one)}):
-            with self.subTest(documents=list(documents)):
-                device = FakeDevice(documents)
-                client = client_for(device)
-                self.assertTrue(client.set_holiday_enabled("2", True).success)
-                self.assertEqual(device.puts, [])
+        device = FakeDevice({HOL: (200, doc)})
+        self.assertTrue(client_for(device).set_holiday_enabled("2", True).success)
+        self.assertEqual(device.puts, [])
 
     def test_list_write_without_a_response_status(self):
         device = FakeDevice()
@@ -558,16 +553,6 @@ class TestHoliday(unittest.TestCase):
         result = client_for(device).set_holiday_enabled("1", True)
         self.assertTrue(result.success)
         self.assertEqual(device.puts[0][0], HOL)
-
-    def test_own_endpoint_not_permitted_does_not_fall_back(self):
-        for answer in NOT_PERMITTED:
-            with self.subTest(body=answer[1]):
-                device = FakeDevice({f"{HOL}/1": answer})
-                client = client_for(device)
-                with self.assertRaises(ISAPIAuthError):
-                    client.set_holiday_enabled("1", True)
-                asked = [urlparse(c.args[1]).path for c in client._session.request.call_args_list]
-                self.assertEqual(asked, [f"{HOL}/1"])
 
     def test_list_write_not_permitted(self):
         for answer in NOT_PERMITTED:
@@ -629,7 +614,7 @@ class TestHoliday(unittest.TestCase):
         device = FakeDevice()
         device.put_answer = (400, status(6, "badParameters", 400))
         with self.assertRaises(ISAPIError) as ctx:
-            client_for(device).set_holiday_mode_enabled(False)
+            client_for(device).set_holiday_mode_enabled(True)
         self.assertNotIsInstance(ctx.exception, ISAPIAuthError)
         self.assertEqual(ctx.exception.sub_status, "badParameters")
 
@@ -644,61 +629,42 @@ class TestHoliday(unittest.TestCase):
                 client = client_for(FakeDevice({HOL: answer}))
                 self.assertIs(client.get_holiday_mode_enabled(), False)
 
-    def test_legacy_on_leaves_the_empty_slots(self):
+    def test_legacy_sets_only_the_first_holiday(self):
+        """As before: the first holiday of the list, whatever it holds."""
+        for enabled, doc, holiday_id in (
+            (True, SLOTS, 1),
+            # The first is an empty slot: still the one, as before.
+            (True, holiday_list(holiday(7, "false"), holiday(8, "false", "Xmas", "2026-12-25", "2026-12-25")), 7),
+            (False, SLOTS.replace("<id>1</id>\n<enabled>false", "<id>1</id>\n<enabled>true"), 1),
+        ):
+            with self.subTest(enabled=enabled, first=holiday_id):
+                device = FakeDevice({HOL: (200, doc)})
+                client = client_for(device)
+                client.set_holiday_mode_enabled(enabled)
+                self.assertEqual(self.asked(client), [("GET", HOL), ("PUT", HOL)])
+                (_, body), = device.puts
+                value = "true" if enabled else "false"
+                self.assertEqual(body, re.sub(
+                    r"(<id>%d</id>\n<enabled>)\w+" % holiday_id, r"\g<1>" + value, doc, count=1))
+
+    def test_legacy_off_leaves_the_other_holidays(self):
         device = FakeDevice({HOL: (200, SLOTS)})
         client = client_for(device)
-        client.set_holiday_mode_enabled(True)
-        # One PUT of the list: the holidays set up and off are turned on, and
-        # only their flags change.
-        (path, body), = device.puts
-        self.assertEqual(path, HOL)
-        expected = SLOTS
-        for holiday_id in (1, 5):
-            expected = expected.replace(
-                f"<id>{holiday_id}</id>\n<enabled>false", f"<id>{holiday_id}</id>\n<enabled>true"
-            )
-        self.assertEqual(body, expected)
-        self.assertEqual(
-            {h.id: h.enabled for h in client.get_holidays()},
-            {"1": True, "2": True, "3": False, "4": False, "5": True, "6": False},
-        )
-
-    def test_legacy_off_turns_every_holiday_off(self):
-        """Every holiday, an empty slot that is on too: then it reads off."""
-        doc = SLOTS.replace("<id>3</id>\n<enabled>false", "<id>3</id>\n<enabled>true")
-        device = FakeDevice({HOL: (200, doc)})
-        client = client_for(device)
+        client.set_holiday_mode_enabled(False)
+        # Holiday 1 is already off, holiday 2 stays on: nothing to send, and it still reads on.
+        self.assertEqual(device.puts, [])
         self.assertIs(client.get_holiday_mode_enabled(), True)
-        client.set_holiday_mode_enabled(False)
-        self.assertIs(client.get_holiday_mode_enabled(), False)
-        (_, body), = device.puts
-        self.assertEqual(body, SLOTS.replace("<id>2</id>\n<enabled>true", "<id>2</id>\n<enabled>false"))
 
-    def test_legacy_one_get_and_one_put(self):
-        """32 slots, a few set up: the list is read once and sent once, and no
-        holiday is asked on its own, even on a device that has the endpoint."""
-        slots = [holiday(i, "false") for i in range(1, 33)]
-        slots[0] = holiday(1, "false", "New year", "2027-01-01", "2027-01-01")
-        slots[9] = holiday(10, "false", "Summer")
-        slots[19] = holiday(20, "true", "Winter")
-        device = FakeDevice({HOL: (200, holiday_list(*slots)), f"{HOL}/1": (200, ONE_HOLIDAY)})
+    def test_legacy_never_asks_a_holiday_on_its_own(self):
+        device = FakeDevice({f"{HOL}/1": (200, ONE_HOLIDAY)})
         client = client_for(device)
         client.set_holiday_mode_enabled(True)
         self.assertEqual(self.asked(client), [("GET", HOL), ("PUT", HOL)])
-        enabled = {h.id for h in client.get_holidays() if h.enabled}
-        self.assertEqual(enabled, {"1", "10", "20"})
-        client._session.request.reset_mock()
-        client.set_holiday_mode_enabled(False)
-        self.assertEqual(self.asked(client), [("GET", HOL), ("PUT", HOL)])
-        self.assertFalse(any(h.enabled for h in client.get_holidays()))
 
     def test_legacy_nothing_to_change_sends_nothing(self):
         for enabled, doc in [
             (True, holiday_list(holiday(1, "true", "A"), holiday(2, "false"))),
-            (False, holiday_list(holiday(1, "false", "A"), holiday(2, "FALSE"))),
-            # Only empty slots: none to turn on.
-            (True, holiday_list(holiday(1, "false"), holiday(2, "false"))),
-            # Already on, read as the read does.
+            (False, holiday_list(holiday(1, "FALSE", "A"), holiday(2, "true"))),
             (True, holiday_list(holiday(1, " TRUE ", "A"))),
         ]:
             with self.subTest(enabled=enabled, doc=doc):
@@ -707,15 +673,14 @@ class TestHoliday(unittest.TestCase):
                 client.set_holiday_mode_enabled(enabled)
                 self.assertEqual(self.asked(client), [("GET", HOL)])
 
-    def test_legacy_a_holiday_without_its_flag_is_left(self):
+    def test_legacy_a_first_holiday_without_its_flag_is_left(self):
         doc = holiday_list(
             "<holiday><id>1</id><holidayName>A</holidayName></holiday>",
             holiday(2, "false", "B"),
         )
         device = FakeDevice({HOL: (200, doc)})
         client_for(device).set_holiday_mode_enabled(True)
-        (_, body), = device.puts
-        self.assertEqual(body, doc.replace("<id>2</id>\n<enabled>false", "<id>2</id>\n<enabled>true"))
+        self.assertEqual(device.puts, [])
 
     def test_legacy_refused_changes_nothing(self):
         for answer, error in [((400, status(6, "badParameters", 400)), ISAPIError),
@@ -727,7 +692,7 @@ class TestHoliday(unittest.TestCase):
                 client = client_for(device)
                 with self.assertRaises(error):
                     client.set_holiday_mode_enabled(True)
-                # One request for the whole change: nothing was half done.
+                # One request for the change.
                 self.assertEqual(len(device.puts), 1)
                 self.assertEqual(device.documents[HOL], (200, SLOTS))
 

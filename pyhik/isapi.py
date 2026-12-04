@@ -96,8 +96,6 @@ _NOT_SUPPORTED_SUB_STATUSES = frozenset({"notSupport", "invalidOperation"})
 _HOLIDAY_ELEMENT = re.compile(
     r"<(?:[\w.-]+:)?holiday\b[^>]*>.*?</(?:[\w.-]+:)?holiday\s*>", re.S
 )
-# What every slot of the holiday list has, set up or not.
-_HOLIDAY_SLOT_TAGS = frozenset({"id", "enabled", "holidayMode"})
 
 # Request timeout
 REQUEST_TIMEOUT = 20
@@ -198,20 +196,6 @@ def _is_response_status(content: bytes) -> bool:
 def _is_true(flag: ET.Element) -> bool:
     """Read a true/false flag: ``true`` in any case, around spaces, is on."""
     return (flag.text or "").strip().lower() == "true"
-
-
-def _holiday_set_up(holiday: ET.Element) -> bool:
-    """Whether a slot of the holiday list is set up: it has a name or dates.
-
-    Some devices list empty slots (only an id, a flag and a mode) for the
-    holidays that can still be added.
-    """
-    for element in holiday.iter():
-        if element is holiday or _strip_ns(element.tag) in _HOLIDAY_SLOT_TAGS:
-            continue
-        if (element.text or "").strip():
-            return True
-    return False
 
 
 def _edit_holidays(
@@ -1148,12 +1132,11 @@ class ISAPIClient:
     ) -> ImageWriteResult:
         """Enable or disable one holiday of the device.
 
-        Written through ``/ISAPI/System/Holidays/<id>``; a device without it
-        gets the list back instead, with only that holiday's flag changed (the
-        ID is compared as text, so ``1`` and ``"1"`` are the same holiday).
-        Either way the rest is sent back as read, and nothing is sent when it
-        is already so. A holiday that is not in the list gives
-        ``pathNotFound``.
+        The holiday list is read and sent back with only that holiday's flag
+        changed (the ID is compared as text, so ``1`` and ``"1"`` are the same
+        holiday): one GET, and one PUT unless it is already so. The rest is
+        sent back as read. A holiday that is not in the list, or that has no
+        flag, gives ``pathNotFound``.
 
         Raises:
             ISAPIConnectionError: Connection failed.
@@ -1163,12 +1146,6 @@ class ISAPIClient:
             ISAPINotSupportedError: The device has no holidays.
             ISAPIError: A document could not be read or parsed.
         """
-        try:
-            return self._write_flag(
-                self._port_endpoint(ENDPOINT_HOLIDAYS, holiday_id), "enabled", enabled
-            )
-        except ISAPINotSupportedError:
-            pass
         original = self._get_supported_xml(ENDPOINT_HOLIDAYS)
         target = str(holiday_id).strip()
         try:
@@ -1221,18 +1198,16 @@ class ISAPIClient:
             return False
 
     def set_holiday_mode_enabled(self, enabled: bool) -> None:
-        """Set holiday mode status.
+        """Set holiday mode status: enable or disable the first holiday.
 
-        On: every holiday that is set up, with a name or dates, is enabled.
-        The empty slots some devices list are left as they are. Off: every
-        holiday is disabled, so that :meth:`get_holiday_mode_enabled`, any
-        holiday enabled, then reads False.
+        As before, only the first holiday of the list changes; the others are
+        left as they are, so :meth:`get_holiday_mode_enabled` (any holiday
+        enabled) can still read True after ``False``.
+        :meth:`set_holiday_enabled` sets any one holiday.
 
-        All in one change of the holiday list: one GET, and one PUT unless
-        nothing changes. Nothing is sent when the device has no holidays or
-        none set up, and the rest of the list is sent back as read. A refusal
-        leaves every holiday as it was. :meth:`set_holiday_enabled` sets one
-        holiday.
+        One GET of the list, and one PUT with only that flag changed and the
+        rest sent back as read. Nothing is sent when it is already so, when
+        the first holiday has no flag, or when the device has no holidays.
 
         Raises:
             ISAPIConnectionError: Connection failed.
@@ -1245,10 +1220,11 @@ class ISAPIClient:
         except ISAPINotSupportedError:
             return
 
+        seen: List[ET.Element] = []
+
         def wanted(holiday: ET.Element) -> Optional[bool]:
-            if not enabled:
-                return False
-            return True if _holiday_set_up(holiday) else None
+            seen.append(holiday)
+            return enabled if len(seen) == 1 else None
 
         try:
             edited, _, _ = _edit_holidays(original, wanted)
