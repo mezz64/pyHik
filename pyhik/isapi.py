@@ -11,6 +11,7 @@ Licensed under the MIT license.
 from dataclasses import dataclass, field, replace
 from enum import Enum
 import logging
+import re
 from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple, Union
 import xml.etree.ElementTree as ET
 from urllib.parse import quote, urlparse, urlunparse
@@ -25,6 +26,8 @@ from pyhik.image import (
     ImageSetting,
     ImageWriteResult,
     apply_enable_and_mode,
+    _child_text,
+    _strip_ns,
     apply_image_changes,
     conflict_resolution,
     find_by_path,
@@ -46,6 +49,10 @@ ENDPOINT_IO_INPUTS = "/ISAPI/System/IO/inputs"
 ENDPOINT_IO_OUTPUTS = "/ISAPI/System/IO/outputs"
 ENDPOINT_EVENT_NOTIFICATION = "/ISAPI/Event/notification/httpHosts"
 ENDPOINT_HOLIDAYS = "/ISAPI/System/Holidays"
+ENDPOINT_IO_STATUS = "/ISAPI/System/IO/status"
+ENDPOINT_IO_PROXY_INPUTS = "/ISAPI/ContentMgmt/IOProxy/inputs"
+ENDPOINT_IO_PROXY_OUTPUTS = "/ISAPI/ContentMgmt/IOProxy/outputs"
+ENDPOINT_IO_PROXY_STATUS = "/ISAPI/ContentMgmt/IOProxy/status"
 ENDPOINT_REBOOT = "/ISAPI/System/reboot"
 ENDPOINT_EVENT_TRIGGERS = "/ISAPI/Event/triggers"
 ENDPOINT_SMART_CAPABILITIES = "/ISAPI/Smart/capabilities"
@@ -85,6 +92,10 @@ DETECTIONS: Tuple[str, ...] = (
 # What a device answers for a detection it does not have. A 403 with one of
 # these is not about the credentials.
 _NOT_SUPPORTED_SUB_STATUSES = frozenset({"notSupport", "invalidOperation"})
+# One holiday in the raw holiday list: <holiday>, not <holidayName>.
+_HOLIDAY_ELEMENT = re.compile(
+    r"<(?:[\w.-]+:)?holiday\b[^>]*>.*?</(?:[\w.-]+:)?holiday\s*>", re.S
+)
 
 # Request timeout
 REQUEST_TIMEOUT = 20
@@ -187,6 +198,50 @@ def _is_true(flag: ET.Element) -> bool:
     return (flag.text or "").strip().lower() == "true"
 
 
+def _edit_holidays(
+    xml: str, wanted: Callable[[ET.Element], Optional[bool]]
+) -> Tuple[str, List[str], List[str]]:
+    """Set the flags of holidays in the raw holiday list, as text edits.
+
+    ``wanted(holiday)`` gives the flag a holiday gets, or None to leave it.
+    Returns the edited list, the IDs of the holidays chosen, and those of
+    them without a flag (left as they are). Everything else is kept as
+    read. A flag already so is left as it is, read as :func:`_is_true`.
+
+    Raises:
+        ET.ParseError: A holiday is not XML.
+    """
+    chosen: List[str] = []
+    missing: List[str] = []
+    pieces: List[str] = []
+    end = 0
+    for match in _HOLIDAY_ELEMENT.finditer(xml):
+        item = match.group(0)
+        holiday = ET.fromstring(item.encode("utf-8"))
+        enabled = wanted(holiday)
+        if enabled is None:
+            continue
+        holiday_id = _child_text(holiday, "id")
+        chosen.append(holiday_id)
+        flag = find_by_path(holiday, "enabled")
+        if flag is None:
+            missing.append(holiday_id)
+            continue
+        if _is_true(flag) == enabled:
+            continue
+        edited, not_applied = apply_image_changes(
+            item, {"enabled": "true" if enabled else "false"}
+        )
+        if not_applied:
+            missing.append(holiday_id)
+            continue
+        pieces.append(xml[end : match.start()])
+        pieces.append(edited)
+        end = match.end()
+    pieces.append(xml[end:])
+    return "".join(pieces), chosen, missing
+
+
 @dataclass
 class StorageDevice:
     """Storage device information."""
@@ -233,20 +288,88 @@ class CameraInfo:
     streams: List["StreamInfo"] = field(default_factory=list)
 
 
+def split_proxy_port_id(port_id: str) -> Tuple[int, int]:
+    """Return the channel and the camera's own port of a port of an NVR's proxy.
+
+    Its ID is the channel times 100 plus the port: 203 is port 3 of the camera
+    on channel 2. Raises ValueError for an ID that is not one.
+    """
+    channel, port = divmod(int(port_id), 100)
+    if channel < 1 or port < 1:
+        raise ValueError(f"Not the ID of a port of an NVR's camera: {port_id}")
+    return channel, port
+
+
+def _proxy_channel(port_id: str, proxy: bool) -> Tuple[Optional[int], Optional[int]]:
+    """Return the channel and port of a proxied port, or (None, None)."""
+    if not proxy:
+        return None, None
+    try:
+        return split_proxy_port_id(port_id)
+    except ValueError:
+        return None, None
+
+
 @dataclass
 class OutputPort:
-    """Output port information."""
+    """Output port information.
+
+    ``channel`` and ``channel_port``, for the port of a camera on an NVR's
+    digital channel (``proxy=True``), are its channel and the camera's own port
+    number; None for the device's own ports. The ``id`` is what the other
+    methods take, for either.
+    """
 
     id: str
     name: str
+    channel: Optional[int] = None
+    channel_port: Optional[int] = None
 
 
 @dataclass
 class InputPort:
-    """Input port information."""
+    """Input port information.
+
+    ``enabled`` is whether the input raises alarms, when the list gives it.
+    ``channel`` and ``channel_port`` are as for :class:`OutputPort`.
+    """
 
     id: str
     name: str
+    enabled: Optional[bool] = None
+    channel: Optional[int] = None
+    channel_port: Optional[int] = None
+
+
+@dataclass
+class IOPortState:
+    """The state of an alarm input or output: whether it is active now.
+
+    ``channel`` and ``channel_port`` are as for :class:`OutputPort`.
+    """
+
+    id: str
+    type: str  # "input" or "output"
+    active: bool
+    channel: Optional[int] = None
+    channel_port: Optional[int] = None
+
+
+@dataclass
+class Holiday:
+    """A holiday of the device: dates that the recording and arming schedules
+    treat as holidays, while it is enabled.
+
+    ``start`` and ``end`` are the dates of a holiday by date (``mode`` is
+    ``date``), as the device gives them; None for one by week or by month.
+    """
+
+    id: str
+    name: str
+    enabled: bool
+    mode: str
+    start: Optional[str] = None
+    end: Optional[str] = None
 
 
 @dataclass
@@ -746,102 +869,376 @@ class ISAPIClient:
 
         return list(cameras_dict.values())
 
-    def get_output_ports(self) -> List[OutputPort]:
-        """Get output port information."""
+    def _io_ports(self, endpoint: str, tag: str) -> List[ET.Element]:
+        """Return the ports of a port list; none if the device has no such
+        ports. A port without an ID is left out."""
         try:
-            response = self.request(HTTPMethod.GET, ENDPOINT_IO_OUTPUTS)
-        except ISAPINotFoundError:
+            root = self._get_supported_root(endpoint)
+        except ISAPINotSupportedError:
             return []
-
-        outputs = response.get("IOOutputPortList", {}).get("IOOutputPort", [])
-        if isinstance(outputs, dict):
-            outputs = [outputs]
-
         return [
-            OutputPort(
-                id=output.get("id", ""),
-                name=output.get("outputName", f"Output {output.get('id', '')}"),
-            )
-            for output in outputs
+            port
+            for port in root
+            if _strip_ns(port.tag) == tag and _child_text(port, "id")
         ]
 
-    def get_input_ports(self) -> List[InputPort]:
-        """Get input port information."""
-        try:
-            response = self.request(HTTPMethod.GET, ENDPOINT_IO_INPUTS)
-        except ISAPINotFoundError:
-            return []
+    def get_output_ports(self, proxy: bool = False) -> List[OutputPort]:
+        """Get the alarm outputs; none if the device has none.
 
-        inputs = response.get("IOInputPortList", {}).get("IOInputPort", [])
-        if isinstance(inputs, dict):
-            inputs = [inputs]
+        With ``proxy=True``, those of the cameras on an NVR's digital
+        channels (``/ISAPI/ContentMgmt/IOProxy/outputs``). Their IDs are the
+        channel times 100 plus the camera's own port: 203 for port 3 of the
+        camera on channel 2 (``channel`` 2, ``channel_port`` 3). They are used
+        as is with the per-port methods, which go through ``/ISAPI/System/IO``:
+        the NVR guide gives these IDs for ``/ISAPI/System/IO/inputs/<ID>``, and
+        IOProxy has no per-port endpoints, only the lists and the status.
 
-        return [
-            InputPort(
-                id=inp.get("id", ""),
-                name=inp.get("inputName", f"Input {inp.get('id', '')}"),
+        Raises:
+            ISAPIConnectionError: Connection failed.
+            ISAPIAuthError: 401, or not permitted.
+            ISAPIError: Other errors, or a list that is not XML.
+        """
+        endpoint, tag = (
+            (ENDPOINT_IO_PROXY_OUTPUTS, "IOProxyOutputPort")
+            if proxy
+            else (ENDPOINT_IO_OUTPUTS, "IOOutputPort")
+        )
+        ports = []
+        for port in self._io_ports(endpoint, tag):
+            port_id = _child_text(port, "id")
+            name = _child_text(port, "name") or _child_text(port, "outputName")
+            channel, channel_port = _proxy_channel(port_id, proxy)
+            ports.append(
+                OutputPort(
+                    id=port_id,
+                    name=name or f"Output {port_id}",
+                    channel=channel,
+                    channel_port=channel_port,
+                )
             )
-            for inp in inputs
-        ]
+        return ports
+
+    def get_input_ports(self, proxy: bool = False) -> List[InputPort]:
+        """Get the alarm inputs, and whether each raises alarms; none if the
+        device has none.
+
+        With ``proxy=True``, those of the cameras on an NVR's digital
+        channels (``/ISAPI/ContentMgmt/IOProxy/inputs``), with IDs as for
+        :meth:`get_output_ports`. They are read and set through
+        :meth:`get_input_enabled` and :meth:`set_input_enabled` with that ID.
+
+        Raises:
+            ISAPIConnectionError: Connection failed.
+            ISAPIAuthError: 401, or not permitted.
+            ISAPIError: Other errors, or a list that is not XML.
+        """
+        endpoint, tag = (
+            (ENDPOINT_IO_PROXY_INPUTS, "IOProxyInputPort")
+            if proxy
+            else (ENDPOINT_IO_INPUTS, "IOInputPort")
+        )
+        ports = []
+        for port in self._io_ports(endpoint, tag):
+            port_id = _child_text(port, "id")
+            name = _child_text(port, "name") or _child_text(port, "inputName")
+            enabled = _child_text(port, "enabled").lower()
+            channel, channel_port = _proxy_channel(port_id, proxy)
+            ports.append(
+                InputPort(
+                    id=port_id,
+                    name=name or f"Input {port_id}",
+                    enabled={"true": True, "false": False}.get(enabled),
+                    channel=channel,
+                    channel_port=channel_port,
+                )
+            )
+        return ports
+
+    def get_io_status(self, proxy: bool = False) -> List[IOPortState]:
+        """Get whether each alarm input and output is active, in one request.
+
+        ``/ISAPI/System/IO/status``; with ``proxy=True`` the ports of the
+        cameras on an NVR's digital channels (``/ISAPI/ContentMgmt/IOProxy/status``).
+
+        Raises:
+            ISAPIConnectionError: Connection failed.
+            ISAPIAuthError: 401, or not permitted.
+            ISAPINotSupportedError: The device does not give it.
+            ISAPIError: Other errors, or a list that is not XML.
+        """
+        endpoint = ENDPOINT_IO_PROXY_STATUS if proxy else ENDPOINT_IO_STATUS
+        states = []
+        for status in self._get_supported_root(endpoint):
+            if _strip_ns(status.tag) != "IOPortStatus":
+                continue
+            port_id = _child_text(status, "ioPortID")
+            if not port_id:
+                continue
+            channel, channel_port = _proxy_channel(port_id, proxy)
+            states.append(
+                IOPortState(
+                    id=port_id,
+                    type=_child_text(status, "ioPortType").lower(),
+                    active=_child_text(status, "ioState").lower() == "active",
+                    channel=channel,
+                    channel_port=channel_port,
+                )
+            )
+        return states
+
+    @staticmethod
+    def _port_endpoint(base: str, port_id: str, suffix: str = "") -> str:
+        # The ID is one path segment, whatever the caller passes.
+        return f"{base}/{quote(str(port_id), safe='')}{suffix}"
+
+    def get_output_active(self, output_id: str) -> bool:
+        """Return whether an alarm output is active.
+
+        Also for the port of a camera on an NVR, by its proxy ID (see
+        :meth:`get_output_ports`).
+
+        Raises:
+            ISAPIConnectionError: Connection failed.
+            ISAPIAuthError: 401, or not permitted.
+            ISAPINotSupportedError: The device does not have it.
+            ISAPIError: Other errors, or a status without its state.
+        """
+        return self._port_active(ENDPOINT_IO_OUTPUTS, output_id)
+
+    def get_input_active(self, input_id: str) -> bool:
+        """Return whether an alarm input is active now: its signal is on.
+
+        Also for the port of a camera on an NVR, by its proxy ID (see
+        :meth:`get_output_ports`).
+
+        Raises:
+            ISAPIConnectionError: Connection failed.
+            ISAPIAuthError: 401, or not permitted.
+            ISAPINotSupportedError: The device does not have it.
+            ISAPIError: Other errors, or a status without its state.
+        """
+        return self._port_active(ENDPOINT_IO_INPUTS, input_id)
+
+    def _port_active(self, base: str, port_id: str) -> bool:
+        endpoint = self._port_endpoint(base, port_id, "/status")
+        state = find_by_path(self._get_supported_root(endpoint), "ioState")
+        if state is None:
+            raise ISAPIError(f"No ioState in {endpoint}")
+        return (state.text or "").strip().lower() == "active"
+
+    def set_output_active(self, output_id: str, active: bool) -> ImageWriteResult:
+        """Make an alarm output active or inactive.
+
+        An output set to pulse on the device goes back by itself once its
+        pulse ends. Also for the port of a camera on an NVR, by its proxy ID
+        (see :meth:`get_output_ports`). A 2xx is a success, unless its body
+        is a ``ResponseStatus`` that says otherwise.
+
+        Raises:
+            ISAPIConnectionError: Connection failed.
+            ISAPIAuthError: 401, or a 403 other than ``notSupport`` or
+                ``invalidOperation`` (not permitted).
+        """
+        endpoint = self._port_endpoint(ENDPOINT_IO_OUTPUTS, output_id, "/trigger")
+        body = (
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<IOPortData version="2.0" xmlns="http://www.isapi.org/ver20/XMLSchema">'
+            f"<outputState>{'high' if active else 'low'}</outputState>"
+            "</IOPortData>"
+        )
+        return self._put_supported_xml(endpoint, body)
+
+    def get_input_enabled(self, input_id: str) -> bool:
+        """Return whether an alarm input is enabled: whether it raises alarms.
+
+        Also for the port of a camera on an NVR, by its proxy ID (see
+        :meth:`get_output_ports`).
+
+        Raises:
+            ISAPIConnectionError: Connection failed.
+            ISAPIAuthError: 401, or not permitted.
+            ISAPINotSupportedError: The device does not have it.
+            ISAPIError: Other errors, or a port without the flag.
+        """
+        return self._read_flag(
+            self._port_endpoint(ENDPOINT_IO_INPUTS, input_id), "enabled"
+        )
+
+    def set_input_enabled(self, input_id: str, enabled: bool) -> ImageWriteResult:
+        """Enable or disable an alarm input.
+
+        Only its ``enabled`` flag is changed: the rest of the port, such as
+        its name and how it triggers, is sent back as read. Also for the port
+        of a camera on an NVR, by its proxy ID (see :meth:`get_output_ports`).
+
+        Raises:
+            ISAPIConnectionError: Connection failed.
+            ISAPIAuthError: 401, or a 403 other than ``notSupport`` or
+                ``invalidOperation`` (not permitted), to the read or the
+                write.
+            ISAPINotSupportedError: The device does not have it.
+            ISAPIError: The port could not be read or parsed.
+        """
+        return self._write_flag(
+            self._port_endpoint(ENDPOINT_IO_INPUTS, input_id), "enabled", enabled
+        )
+
+    def get_holidays(self) -> List[Holiday]:
+        """Get the holidays of the device; none if it has none.
+
+        Each one is a set of dates that the recording and arming schedules
+        treat as holidays while it is enabled.
+
+        Raises:
+            ISAPIConnectionError: Connection failed.
+            ISAPIAuthError: 401, or not permitted.
+            ISAPIError: Other errors, or a list that is not XML.
+        """
+        try:
+            root = self._get_supported_root(ENDPOINT_HOLIDAYS)
+        except ISAPINotSupportedError:
+            return []
+        holidays = []
+        for holiday in root:
+            if _strip_ns(holiday.tag) != "holiday":
+                continue
+            holiday_id = _child_text(holiday, "id")
+            if not holiday_id:
+                continue
+            mode = _child_text(holiday, "holidayMode")
+            dates = find_by_path(holiday, "holidayDate")
+            holidays.append(
+                Holiday(
+                    id=holiday_id,
+                    name=_child_text(holiday, "holidayName") or f"Holiday {holiday_id}",
+                    enabled=_child_text(holiday, "enabled").lower() == "true",
+                    mode=mode,
+                    start=(
+                        _child_text(dates, "startDate") or None
+                        if dates is not None and mode == "date"
+                        else None
+                    ),
+                    end=(
+                        _child_text(dates, "endDate") or None
+                        if dates is not None and mode == "date"
+                        else None
+                    ),
+                )
+            )
+        return holidays
+
+    def set_holiday_enabled(
+        self, holiday_id: Union[int, str], enabled: bool
+    ) -> ImageWriteResult:
+        """Enable or disable one holiday of the device.
+
+        The holiday list is read and sent back with only that holiday's flag
+        changed (the ID is compared as text, so ``1`` and ``"1"`` are the same
+        holiday): one GET, and one PUT unless it is already so. The rest is
+        sent back as read. A holiday that is not in the list, or that has no
+        flag, gives ``pathNotFound``.
+
+        Raises:
+            ISAPIConnectionError: Connection failed.
+            ISAPIAuthError: 401, or a 403 other than ``notSupport`` or
+                ``invalidOperation`` (not permitted), to the read or the
+                write.
+            ISAPINotSupportedError: The device has no holidays.
+            ISAPIError: A document could not be read or parsed.
+        """
+        original = self._get_supported_xml(ENDPOINT_HOLIDAYS)
+        target = str(holiday_id).strip()
+        try:
+            edited, chosen, missing = _edit_holidays(
+                original,
+                lambda holiday: enabled if _child_text(holiday, "id") == target else None,
+            )
+        except ET.ParseError as err:
+            raise ISAPIError(f"Invalid XML from {ENDPOINT_HOLIDAYS}: {err}") from err
+        if not chosen or missing:
+            return ImageWriteResult(False, 0, "pathNotFound")
+        if edited == original:
+            return ImageWriteResult(True, 200, "ok")
+        return self._put_supported_xml(ENDPOINT_HOLIDAYS, edited)
 
     def get_output_state(self, output_id: str) -> bool:
-        """Get output port state."""
+        """Get output port state.
+
+        False when it cannot be read, also when the user may not read it
+        (403). Only rejected credentials (401) raise :class:`ISAPIAuthError`.
+        """
         try:
-            response = self.request(
-                HTTPMethod.GET, f"{ENDPOINT_IO_OUTPUTS}/{output_id}/status"
-            )
-            status = response.get("IOPortStatus", {})
-            return status.get("ioState", "inactive").lower() == "active"
-        except ISAPIError:
+            return self.get_output_active(output_id)
+        except ISAPIError as err:
+            if isinstance(err, ISAPIAuthError) and err.status_code == 401:
+                raise
             return False
 
     def set_output_state(self, output_id: str, state: bool) -> None:
-        """Set output port state."""
-        data = {
-            "IOPortData": {
-                "@version": "2.0",
-                "@xmlns": "http://www.isapi.org/ver20/XMLSchema",
-                "outputState": "high" if state else "low",
-            }
-        }
-        self.request(
-            HTTPMethod.PUT, f"{ENDPOINT_IO_OUTPUTS}/{output_id}/trigger", data=data
-        )
+        """Set output port state; raises ISAPIError if the device refuses."""
+        result = self.set_output_active(output_id, state)
+        if not result.success:
+            raise ISAPIError(
+                f"Cannot set output {output_id}: {result.sub_status}",
+                result.status_code,
+                result.sub_status,
+            )
 
     def get_holiday_mode_enabled(self) -> bool:
-        """Get holiday mode status."""
+        """Get holiday mode status: whether any holiday is enabled.
+
+        False when it cannot be read, also when the user may not read it
+        (403). Only rejected credentials (401) raise :class:`ISAPIAuthError`.
+        """
         try:
-            response = self.request(HTTPMethod.GET, ENDPOINT_HOLIDAYS)
-            holidays = response.get("HolidayList", {}).get("holiday", [])
-            if isinstance(holidays, dict):
-                holidays = [holidays]
-            for h in holidays:
-                enabled = h.get("enabled", "false")
-                if isinstance(enabled, dict):
-                    enabled = enabled.get("#text", "false")
-                if str(enabled).lower() == "true":
-                    return True
-            return False
-        except ISAPIError:
+            return any(holiday.enabled for holiday in self.get_holidays())
+        except ISAPIError as err:
+            if isinstance(err, ISAPIAuthError) and err.status_code == 401:
+                raise
             return False
 
     def set_holiday_mode_enabled(self, enabled: bool) -> None:
-        """Set holiday mode status."""
+        """Set holiday mode status: enable or disable the first holiday.
+
+        As before, only the first holiday of the list changes; the others are
+        left as they are, so :meth:`get_holiday_mode_enabled` (any holiday
+        enabled) can still read True after ``False``.
+        :meth:`set_holiday_enabled` sets any one holiday.
+
+        One GET of the list, and one PUT with only that flag changed and the
+        rest sent back as read. Nothing is sent when it is already so, when
+        the first holiday has no flag, or when the device has no holidays.
+
+        Raises:
+            ISAPIConnectionError: Connection failed.
+            ISAPIAuthError: 401, or a 403 for lack of permission.
+            ISAPIError: The device refused the change, or the list could not
+                be read or parsed.
+        """
         try:
-            response = self.request(HTTPMethod.GET, ENDPOINT_HOLIDAYS)
-        except ISAPIError:
+            original = self._get_supported_xml(ENDPOINT_HOLIDAYS)
+        except ISAPINotSupportedError:
             return
 
-        holidays = response.get("HolidayList", {}).get("holiday", [])
-        if isinstance(holidays, dict):
-            holidays = [holidays]
+        seen: List[ET.Element] = []
 
-        if not holidays:
+        def wanted(holiday: ET.Element) -> Optional[bool]:
+            seen.append(holiday)
+            return enabled if len(seen) == 1 else None
+
+        try:
+            edited, _, _ = _edit_holidays(original, wanted)
+        except ET.ParseError as err:
+            raise ISAPIError(f"Invalid XML from {ENDPOINT_HOLIDAYS}: {err}") from err
+        if edited == original:
             return
-
-        holidays[0]["enabled"] = "true" if enabled else "false"
-        data = {"HolidayList": {"holiday": holidays}}
-        self.request(HTTPMethod.PUT, ENDPOINT_HOLIDAYS, data=data)
+        result = self._put_supported_xml(ENDPOINT_HOLIDAYS, edited)
+        if not result.success:
+            raise ISAPIError(
+                f"Cannot set holiday mode: {result.sub_status}",
+                result.status_code,
+                result.sub_status,
+            )
 
     def get_event_states(self) -> List[EventState]:
         """Get event detection states for all channels.
