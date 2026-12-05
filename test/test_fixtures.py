@@ -19,7 +19,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 import xml.etree.ElementTree as ET
 
-from pyhik.dump import clean_stream
+from pyhik.dump import clean_stream, complete_parts
 from pyhik.image import (
     ImageSettingType,
     apply_image_changes,
@@ -256,6 +256,20 @@ class TestFixtureStreamChecks(unittest.TestCase):
             _, events, _ = read_stream(self.XML + broken + self.XML)
         self.assertEqual(len(events), 2)
         self.assertEqual(clean_stream(self.XML + broken + self.XML)[1], 3)
+
+    def test_a_recording_that_ends_in_an_event_is_saved_whole(self):
+        """pyhik dump --stream stops wherever the data is: it saves only whole parts."""
+        vdm10 = (FIXTURES / "alert_stream_json-VDM10.txt").read_bytes()
+        for name, recorded, whole in (("XML", self.XML * 3 + self.XML[:-30], 3),
+                                      ("JSON", vdm10[:-40], 20)):
+            with self.subTest(name):
+                _, events, _ = read_stream(recorded)
+                self.assertEqual(clean_stream(recorded)[1], whole + 1, "the check would fail as recorded")
+                self.assertEqual(len(events), whole)
+                saved, cut = complete_parts(recorded)
+                self.assertTrue(cut)
+                _, events, reconnected = read_stream(saved)
+                self.assertEqual((len(events), clean_stream(saved)[1], reconnected), (whole, whole, False))
 
     def test_a_stream_that_makes_the_reader_fail_does_not_hang(self):
         _, events, reconnected = read_stream(self.XML)

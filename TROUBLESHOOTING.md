@@ -105,7 +105,8 @@ For a problem with events (motion, line crossing, a door station's calls, ...), 
   length) into `alert_stream-<model>.txt`, or `alert_stream_json-<model>.txt` for a device
   that sends its events as JSON (door stations, for example). Trigger the events while it
   records, for example by walking in front of the camera. The stream is saved as it came,
-  with its part boundaries and headers.
+  with its part boundaries and headers, up to its last whole part: when the recording ends
+  in the middle of an event, that event is left out, and `device-<model>.txt` says so.
 
 In these event files, IP and MAC addresses, user names, passwords, channel names and card or
 employee numbers are replaced with `REDACTED`, in XML and in JSON, and pictures attached to
