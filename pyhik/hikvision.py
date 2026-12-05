@@ -182,6 +182,18 @@ def _info_text(device_info, key):
     return value.strip() if isinstance(value, str) else ''
 
 
+def _mac_address(value):
+    """Return a MAC address as aa:bb:cc:dd:ee:ff, the form device trackers match.
+
+    A value that is not 12 hex digits once its ``:``, ``-`` or ``.`` separators
+    are taken out is returned as it is.
+    """
+    digits = re.sub(r'[:.-]', '', value)
+    if re.fullmatch(r'[0-9A-Fa-f]{12}', digits):
+        return ':'.join(digits[i:i + 2] for i in range(0, 12, 2)).lower()
+    return value
+
+
 def _device_id(device_info):
     """Return the ID of a device: its deviceID, or one made from its serial and MAC.
 
@@ -248,6 +260,8 @@ class HikCamera(object):
         self.device_model = ''
         self.firmware_version = ''
         self.firmware_build = ''
+        self.serial_number = ''
+        self.mac_address = ''
         self.motion_detection = None
         self._motion_detection_xml = None
 
@@ -622,6 +636,9 @@ class HikCamera(object):
         self.device_model = (device_info.get('model') or '').strip()
         self.firmware_version = (device_info.get('firmwareVersion') or '').strip()
         self.firmware_build = (device_info.get('firmwareReleasedDate') or '').strip()
+        # As the device reports them; the MAC as aa:bb:cc:dd:ee:ff when it is one.
+        self.serial_number = _info_text(device_info, 'serialNumber')
+        self.mac_address = _mac_address(_info_text(device_info, 'macAddress'))
 
         # Recorders (NVR/DVR) use different snapshot and stream URLs than
         # cameras, so remember what deviceInfo says the device is.
