@@ -530,6 +530,87 @@ class TestISAPIClientRawRequest(unittest.TestCase):
         self.assertEqual(self.client._session.request.call_args[1]["params"], {"a": 1})
 
 
+class TestDeviceInfoKept(unittest.TestCase):
+    """get_device_info() keeps a real DeviceInfo answer, and nothing else."""
+
+    INFO = (
+        '<DeviceInfo version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">'
+        "<model>DS-2CD2385G1-I</model><deviceType>IPCamera</deviceType></DeviceInfo>"
+    )
+
+    def client(self, *answers):
+        client = ISAPIClient(host="192.168.1.100")
+        client._auth = MagicMock()
+        client._session = MagicMock()
+        client._session.get.side_effect = [
+            MagicMock(status_code=status, text=text, headers={"content-type": "application/xml"})
+            for status, text in answers
+        ]
+        return client
+
+    def test_the_answer_is_kept(self):
+        client = self.client((200, self.INFO))
+        self.assertEqual(client.get_device_model(), "DS-2CD2385G1-I")
+        self.assertEqual(client.get_device_type(), "IPCamera")
+        self.assertEqual(client.get_firmware_version(), "")
+        self.assertEqual(client._session.get.call_count, 1)
+
+    def test_a_reply_without_device_info_is_not_kept(self):
+        """An HTML page, or a cut-off body from a device that is still booting."""
+        for text in ("<DeviceInfo/>", "<DeviceInfo>text</DeviceInfo>", "<Other/>",
+                     "<html><body>Loading</body></html>", "<DeviceInfo><model>DS-2CD"):
+            with self.subTest(text=text):
+                client = self.client((200, text), (200, self.INFO))
+                self.assertEqual(client.get_device_info(), {})
+                self.assertEqual(client.get_device_model(), "DS-2CD2385G1-I")
+                self.assertEqual(client.get_device_model(), "DS-2CD2385G1-I")
+                self.assertEqual(client._session.get.call_count, 2)
+
+    def test_errors_are_not_kept(self):
+        """A 404 too: some devices answer it while their web server starts."""
+        for status, error in ((404, ISAPINotFoundError), (401, ISAPIAuthError), (403, ISAPIAuthError),
+                              (503, ISAPIError)):
+            with self.subTest(status=status):
+                client = self.client((status, ""), (status, ""), (200, self.INFO))
+                with self.assertRaises(error) as first:
+                    client.get_device_info()
+                with self.assertRaises(error) as second:
+                    client.get_device_info()
+                self.assertEqual(first.exception.status_code, status)
+                # A new exception each time, so its traceback does not grow.
+                self.assertIsNot(first.exception, second.exception)
+                self.assertEqual(client.get_device_model(), "DS-2CD2385G1-I")
+                self.assertEqual(client._session.get.call_count, 3)
+
+    def test_a_connection_error_is_not_kept(self):
+        client = ISAPIClient(host="192.168.1.100")
+        client._auth = MagicMock()
+        client._session = MagicMock()
+        client._session.get.side_effect = [
+            requests.exceptions.ConnectionError("down"),
+            MagicMock(status_code=200, text=self.INFO, headers={}),
+        ]
+        with self.assertRaises(ISAPIConnectionError):
+            client.get_device_info()
+        self.assertEqual(client.get_device_model(), "DS-2CD2385G1-I")
+
+
+class TestRequestErrorStatus(unittest.TestCase):
+    """request() gives the HTTP status with its errors, so a 401 can be told from a 403."""
+
+    def test_status(self):
+        for status, error in ((401, ISAPIAuthError), (403, ISAPIAuthError), (404, ISAPINotFoundError),
+                              (500, ISAPIError)):
+            with self.subTest(status=status):
+                client = ISAPIClient(host="192.168.1.100")
+                client._auth = MagicMock()
+                client._session = MagicMock()
+                client._session.get.return_value = MagicMock(status_code=status, text="", headers={})
+                with self.assertRaises(error) as raised:
+                    client.request(HTTPMethod.GET, "/ISAPI/System/time")
+                self.assertEqual(raised.exception.status_code, status)
+
+
 class TestParseSubStatus(unittest.TestCase):
     """parse_sub_status() reads the subStatusCode of any ISAPI ResponseStatus body."""
 

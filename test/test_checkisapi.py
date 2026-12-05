@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Tests for pyhik.checkisapi, the live check run by hand against a real device."""
 
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import logging
 from pathlib import Path
 import re
 import requests
+import threading
 import unittest
 from unittest.mock import MagicMock, patch
 from urllib.parse import urlparse
@@ -12,7 +14,7 @@ from urllib.parse import urlparse
 from pyhik import __main__ as pyhik_main
 from pyhik import checkisapi
 from pyhik.image import ImageSetting, ImageSettingType as T
-from pyhik.isapi import ISAPIAuthError, ISAPIClient, ISAPIConnectionError, ISAPIError
+from pyhik.isapi import ISAPIAuthError, ISAPIClient, ISAPIConnectionError, ISAPIError, ISAPINotFoundError
 from test.test_image_write import CAPS, FakeCamera, VALUES as DOCUMENT, get_text
 
 CHANNELS = (Path(__file__).parent / "fixtures" / "image_channels_list_fixed_basic-DS-2CD2385G1.xml").read_bytes()
@@ -32,16 +34,17 @@ NO_CONNECTION = ISAPIConnectionError("Cannot connect to 192.168.1.100")
 
 
 class FakeDetect:
-    """Answers the two calls detect_proxy makes."""
+    """Answers the calls detect_proxy and _device_line make."""
 
     def __init__(self, device_type, camera, proxy):
         self.device_type, self.camera, self.proxy = device_type, camera, proxy
         self.calls = []
 
-    def get_device_type(self):
+    def get_device_info(self):
+        self.calls.append("deviceInfo")
         if isinstance(self.device_type, Exception):
             raise self.device_type
-        return self.device_type
+        return {"model": "M", "deviceType": self.device_type, "firmwareVersion": "V1"}
 
     def get_image_channels(self, proxy=False):
         self.calls.append(proxy)
@@ -53,41 +56,75 @@ class FakeDetect:
 
 class TestDetectProxy(unittest.TestCase):
     def detect(self, client, flag=None):
-        return checkisapi.detect_proxy(client, flag, lambda line: None)
+        lines = []
+        device_type = checkisapi._device_line(client, lines.append) if flag is None else None
+        found = {}
+        proxy = checkisapi.detect_proxy(client, flag, lines.append, device_type, found)
+        return proxy, found.get("channels")
 
     def test_decisions(self):
         cases = (
-            ("type unreadable, camera 503, proxy lists", FakeDetect(E503, E503, [1]), None, True),
-            ("type unreadable, camera 400, proxy lists", FakeDetect(E503, E400, [1]), None, True),
-            ("type unreadable, camera works", FakeDetect(E503, [1], E503), None, False),
-            ("type unreadable (no connection), camera works", FakeDetect(NO_CONNECTION, [1], E503), None, False),
-            ("type unreadable, both fail", FakeDetect(E503, E503, E503), None, False),
-            ("type IPC, camera 503, proxy lists", FakeDetect("IPC", E503, [1]), None, True),
-            ("type IPC, camera works", FakeDetect("IPC", [1], [1]), None, False),
-            ("type NVR", FakeDetect("NVR", E503, [1]), None, True),
-            ("type DVR", FakeDetect("dvr", E503, [1]), None, True),
-            ("--no-proxy wins", FakeDetect("NVR", E503, [1]), False, False),
-            ("--proxy wins", FakeDetect("IPC", [1], E503), True, True),
+            ("type unreadable, camera 503, proxy lists", FakeDetect(E503, E503, [1]), None, (True, [1])),
+            ("type unreadable, camera 400, proxy lists", FakeDetect(E503, E400, [1]), None, (True, [1])),
+            ("type unreadable, camera works", FakeDetect(E503, [1], E503), None, (False, [1])),
+            ("type unreadable (no connection), camera works", FakeDetect(NO_CONNECTION, [1], E503), None, (False, [1])),
+            ("type not permitted (403), camera works", FakeDetect(E403, [1], E503), None, (False, [1])),
+            ("type not permitted (403), camera 503, proxy lists", FakeDetect(E403, E503, [1]), None, (True, [1])),
+            ("type unreadable, both fail", FakeDetect(E503, E503, E503), None, (False, None)),
+            ("type unreadable, camera fails, proxy lists none", FakeDetect(E503, E503, []), None, (False, None)),
+            ("type IPC, camera 503, proxy lists", FakeDetect("IPC", E503, [1]), None, (True, [1])),
+            ("type IPC, camera works", FakeDetect("IPC", [1], [1]), None, (False, [1])),
+            ("type NVR", FakeDetect("NVR", E503, [1]), None, (True, None)),
+            ("type DVR", FakeDetect("dvr", E503, [1]), None, (True, None)),
+            ("--no-proxy wins", FakeDetect("NVR", E503, [1]), False, (False, None)),
+            ("--proxy wins", FakeDetect("IPC", [1], E503), True, (True, None)),
         )
         for name, client, flag, expected in cases:
             with self.subTest(name):
-                self.assertIs(self.detect(client, flag), expected)
+                self.assertEqual(self.detect(client, flag), expected)
+
+    def test_the_device_type_is_asked_when_not_given(self):
+        """As python -m pyhik.dump calls it: detect_proxy(client, None, out)."""
+        cases = (
+            ("IPC, camera works", FakeDetect("IPC", [1], E503), False),
+            ("NVR", FakeDetect("NVR", E503, [1]), True),
+            ("unreadable, proxy lists", FakeDetect(E503, E503, [1]), True),
+            ("not permitted (403), camera works", FakeDetect(E403, [1], E503), False),
+        )
+        for name, client, expected in cases:
+            with self.subTest(name):
+                client.get_device_type = lambda c=client: c.get_device_info()["deviceType"]
+                lines = []
+                self.assertIs(checkisapi.detect_proxy(client, None, lines.append), expected)
+                self.assertEqual(client.calls.count("deviceInfo"), 1)
+        client = FakeDetect(E401, [1], [1])
+        client.get_device_type = lambda: client.get_device_info()["deviceType"]
+        with self.assertRaises(ISAPIAuthError):
+            checkisapi.detect_proxy(client, None, lambda line: None)
+        self.assertEqual(client.calls, ["deviceInfo"])
 
     def test_an_nvr_type_needs_no_probe(self):
         client = FakeDetect("NVR", E503, [1])
         self.detect(client)
-        self.assertEqual(client.calls, [])
+        self.assertEqual(client.calls, ["deviceInfo"])
+
+    def test_the_device_information_is_asked_once(self):
+        for device_type in (E503, E403, NO_CONNECTION, "IPC"):
+            with self.subTest(device_type):
+                client = FakeDetect(device_type, [1], [1])
+                self.detect(client)
+                self.assertEqual(client.calls.count("deviceInfo"), 1)
 
     def test_an_authentication_or_connection_error_is_not_tried_on_another_endpoint(self):
         cases = (
-            ("device type 401", FakeDetect(E401, [1], [1]), E401, []),
-            ("device type 403", FakeDetect(E403, [1], [1]), E403, []),
-            ("camera 401", FakeDetect("IPC", E401, [1]), E401, [False]),
-            ("camera 401, type unreadable", FakeDetect(E503, E401, [1]), E401, [False]),
-            ("camera 403", FakeDetect("IPC", E403, [1]), E403, [False]),
-            ("camera connection error", FakeDetect("IPC", NO_CONNECTION, [1]), NO_CONNECTION, [False]),
-            ("proxy 401", FakeDetect("IPC", E503, E401), E401, [False, True]),
-            ("proxy connection error", FakeDetect("IPC", E503, NO_CONNECTION), NO_CONNECTION, [False, True]),
+            ("device type 401", FakeDetect(E401, [1], [1]), E401, ["deviceInfo"]),
+            ("camera 401", FakeDetect("IPC", E401, [1]), E401, ["deviceInfo", False]),
+            ("camera 401, type unreadable", FakeDetect(E503, E401, [1]), E401, ["deviceInfo", False]),
+            ("camera 403", FakeDetect("IPC", E403, [1]), E403, ["deviceInfo", False]),
+            ("camera connection error", FakeDetect("IPC", NO_CONNECTION, [1]), NO_CONNECTION, ["deviceInfo", False]),
+            ("proxy 401", FakeDetect("IPC", E503, E401), E401, ["deviceInfo", False, True]),
+            ("proxy connection error", FakeDetect("IPC", E503, NO_CONNECTION), NO_CONNECTION,
+             ["deviceInfo", False, True]),
         )
         for name, client, error, calls in cases:
             with self.subTest(name):
@@ -100,20 +137,33 @@ class TestDetectProxy(unittest.TestCase):
 class TestDeviceLine(unittest.TestCase):
     def line(self, device_type):
         client = FakeDetect(device_type, [1], [1])
-        client.get_device_model = client.get_firmware_version = client.get_device_type
         lines = []
-        checkisapi._device_line(client, lines.append)
-        return lines
+        found = checkisapi._device_line(client, lines.append)
+        return found, lines
+
+    def test_the_device(self):
+        found, lines = self.line("IPCamera")
+        self.assertEqual(found, "IPCamera")
+        self.assertEqual(lines[-1], "device: model=M, type=IPCamera, firmware=V1")
 
     def test_a_device_that_does_not_answer_is_only_noted(self):
-        for error in (E503, NO_CONNECTION):
+        for error in (E503, NO_CONNECTION, E403, ISAPINotFoundError("Endpoint not found", 404)):
             with self.subTest(error):
-                self.assertIn("model=? (%s" % type(error).__name__, self.line(error)[-1])
+                found, lines = self.line(error)
+                self.assertIsNone(found)
+                self.assertEqual(lines[-1], "device: model=?, type=?, firmware=? (%s)" % checkisapi._short(error))
 
-    def test_an_authentication_error_is_raised(self):
-        for error in (E401, E403):
+    def test_a_rejected_login_is_raised(self):
+        for error in (E401, ISAPIAuthError("Invalid credentials")):
             with self.subTest(error), self.assertRaises(ISAPIAuthError):
                 self.line(error)
+
+    def test_what_the_device_leaves_out(self):
+        client = FakeDetect("IPC", [1], [1])
+        client.get_device_info = lambda: {"model": {"#text": "x"}, "deviceType": " "}
+        lines = []
+        self.assertIsNone(checkisapi._device_line(client, lines.append))
+        self.assertEqual(lines[-1], "device: model=?, type=?, firmware=?")
 
 
 class Reply:
@@ -138,13 +188,83 @@ class RejectsEveryLogin:
         return self.request("GET", url, **kwargs)
 
 
+class TestRequests(unittest.TestCase):
+    """What a run sends: nothing twice that the check already has."""
+
+    def run_on(self, camera, **checks):
+        client = ISAPIClient("192.168.1.100", username="admin", password="pw")
+        client._auth = object()
+        client._session = camera
+        lines = []
+        with patch.object(logging.getLogger("pyhik"), "handlers", [logging.NullHandler()]):
+            code = checkisapi.run(client, out=lines.append, **checks)
+        return code, [(m, p.replace("/ISAPI/", "")) for m, p in camera.calls], lines
+
+    def test_read_only(self):
+        code, calls, _ = self.run_on(SimCamera())
+        self.assertEqual(code, 0)
+        self.assertEqual(calls, [
+            ("GET", "System/deviceInfo"), ("GET", "Image/channels"),
+            ("GET", "Image/channels/1/capabilities"), ("GET", "Image/channels/1"),
+            ("GET", "Image/channels/1"),
+        ])
+
+    def test_write(self):
+        camera = SimCamera()
+        found = camera.xml
+        code, calls, _ = self.run_on(camera, write=True)
+        self.assertEqual(code, 0)
+        # The read: as above. The write: pyhik reads and writes, the check reads it back,
+        # then the restore writes and checks.
+        self.assertEqual(calls[5:], [
+            ("GET", "Image/channels/1"), ("PUT", "Image/channels/1"), ("GET", "Image/channels/1"),
+            ("GET", "Image/channels/1"), ("PUT", "Image/channels/1"), ("GET", "Image/channels/1"),
+        ])
+        self.assertEqual(camera.xml, found)
+
+    def test_a_write_that_is_not_permitted_fails_and_the_run_goes_on(self):
+        """A 403 does not count toward the lock: the restore, the other checks, the summary."""
+        camera = SimCamera(fail={8: 403})  # the read back
+        found = camera.xml
+        code, calls, lines = self.run_on(camera, write=True, conflicts=True)
+        self.assertEqual(code, 1)
+        self.assertEqual(camera.xml, found)
+        self.assertIn("restore Color/brightnessLevel -> 80: restored", " ".join(lines))
+        self.assertTrue(any(line.strip().startswith("FAIL  write (not permitted") for line in lines), lines)
+        self.assertTrue(any(line.strip().startswith("PASS  conflicts") for line in lines), lines)
+        self.assertGreater(len(calls), 20, "the conflicts table ran")
+
+    def test_a_read_that_is_not_permitted_fails_and_the_run_goes_on(self):
+        code, calls, lines = self.run_on(SimCamera(fail={3: 403}), write=True, conflicts=True)
+        self.assertEqual(code, 1)
+        self.assertTrue(any(line.strip().startswith("FAIL  read (not permitted") for line in lines), lines)
+        self.assertNotIn(("PUT", "Image/channels/1"), calls)
+        self.assertEqual(lines[-1].strip(), "overall: FAILED")
+
+    def test_a_rejected_login_still_stops_the_run(self):
+        with self.assertRaises(ISAPIAuthError):
+            self.run_on(SimCamera(fail_from=(9, 401)), write=True, conflicts=True)
+
+    def test_a_device_information_that_is_not_permitted_does_not_stop_the_run(self):
+        code, calls, lines = self.run_on(SimCamera(fail={1: 403}))
+        self.assertEqual(code, 0)
+        self.assertEqual(len(calls), 5)
+        self.assertIn("device: model=?, type=?, firmware=? (ISAPIAuthError: Insufficient permissions, "
+                      "status=403)", lines)
+
+    def test_a_device_without_device_information(self):
+        code, calls, _ = self.run_on(SimCamera(fail={1: 404}))
+        self.assertEqual(code, 0)
+        self.assertEqual(calls.count(("GET", "System/deviceInfo")), 1)
+
+
 class TestWrongPassword(unittest.TestCase):
     def test_the_run_stops_at_the_first_authentication_error(self):
         client = ISAPIClient("192.168.1.100", username="admin", password="wrong")
         client._session = session = RejectsEveryLogin()
         lines = []
         with self.assertRaises(ISAPIAuthError):
-            checkisapi.run(checkisapi.remember_device_info(client), out=lines.append)
+            checkisapi.run(client, out=lines.append)
         # The first request is all that is sent: the client tries Digest for it, then Basic.
         self.assertEqual([url.rsplit("/", 1)[1] for _, url in session.calls], ["deviceInfo", "deviceInfo"])
         self.assertTrue(lines[0].startswith("pyhik "), "the version is printed before anything is asked")
@@ -549,6 +669,48 @@ class TestWriteThatRaises(DeviceTest):
         ])
 
 
+class TestNotPermitted(DeviceTest):
+    """A 403 (not permitted) is not a failed login: the restore goes on.
+
+    Changing the brightness takes these requests: 1 the read before, 2 and 3 the write,
+    4 the read back.
+    """
+
+    def test_a_403_on_the_read_back_still_puts_the_setting_back(self):
+        with self.assertRaises(ISAPIAuthError) as raised:
+            self.write(None, fail={4: 403})
+        self.assertEqual(raised.exception.status_code, 403)
+        self.assertNotEqual(self.camera.puts, [])
+        self.assertEqual(self.camera.xml, self.found)
+        self.assertEqual(self.restores(), ["restore Color/brightnessLevel -> 80: restored"])
+
+    def test_a_403_while_restoring_does_not_stop_the_other_restores(self):
+        # The write of WDR breaks off (8) after pyhik switched BLC and HLC off. Putting HLC
+        # back is refused (10: pyhik's read before the write), BLC is still put back.
+        with self.assertRaises(ISAPIConnectionError):
+            self.write("WDR/mode", SimCamera(forgets_blc_mode=True), fail={8: LOST, 10: 403})
+        self.assertEqual(self.restores(), [
+            "restore HLC/enabled -> true: NOT RESTORED (ISAPIAuthError: Insufficient permissions, status=403), "
+            "set it back by hand",
+            "restore BLC/enabled -> true, BLC/BLCMode -> AUTO: restored",
+        ])
+        self.assertEqual(get_text(self.camera.xml, "BLC/enabled"), "true")
+
+    def test_a_403_on_the_read_of_the_restore_still_puts_back_what_it_knows(self):
+        with self.assertRaises(ISAPIAuthError):
+            self.write(None, fail={4: 403, 5: 403})
+        self.assertEqual(self.restores()[0], "restore: could not read what the device has now "
+                                             "(ISAPIAuthError: Insufficient permissions, status=403)")
+        self.assertEqual(self.camera.xml, self.found)
+
+    def test_a_401_still_stops_everything(self):
+        with self.assertRaises(ISAPIAuthError):
+            self.write(None, fail_from=(4, 401))
+        # The refused read back, and the client asking once whether Digest would be accepted.
+        self.assertEqual(len(self.camera.calls), 5)
+        self.assertTrue(any("NOT TRIED" in line for line in self.restores()))
+
+
 def document(wdr="close", blc=True, hlc=True):
     """The camera's document with WDR, BLC and HLC as given (as shipped: BLC and HLC are on)."""
     xml = DOCUMENT if blc else DOCUMENT.replace(BLC_ON, BLC_OFF)
@@ -558,8 +720,9 @@ def document(wdr="close", blc=True, hlc=True):
 
 
 class TestConflictsOnADevice(DeviceTest):
-    """With BLC and HLC on to begin with, the check sends 123 requests to this camera: 1 to
-    119 fill the table, then the restore reads (120), writes BLC back (121, 122) and checks (123).
+    """With BLC and HLC on to begin with, the check sends 122 requests to this camera: 1 to
+    119 fill the table, then the restore writes BLC back (120, 121) and checks (122). It
+    already has what the device has now: the table's last read.
     """
 
     def conflicts(self, camera=None, fail=None, fail_from=None, without=()):
@@ -656,6 +819,8 @@ class TestConflictsOnADevice(DeviceTest):
             "conflicts", "SKIP", "8 cases: 0 fine, 0 resolved by switching the other off, 0 refused, "
             "8 could not be tried")])
         self.assertEqual(self.restores(), ["restore: nothing differs from before, nothing to put back"])
+        # The table's writes came after its last read, so the restore read the device again.
+        self.assertEqual(self.camera.calls[-1], ("GET", "/ISAPI/Image/channels/1"))
 
     def test_blc_that_is_a_plain_switch_is_in_the_table(self):
         # No off option in the mode list, so pyhik does not link the mode to the flag.
@@ -707,6 +872,31 @@ class TestConflictsOnADevice(DeviceTest):
             "set it back by hand",
         ])
 
+    def test_a_403_while_restoring_does_not_stop_the_restore(self):
+        with self.assertRaisesRegex(ISAPIError, "status 503"):
+            self.conflicts(fail={31: 503, 33: 403})
+        restores = self.restores()
+        self.assertTrue(restores[0].startswith("restore HLC/enabled -> true: NOT RESTORED (ISAPIAuthError: "),
+                        restores)
+        self.assertEqual(restores[1:], ["restore BLC/enabled -> true, BLC/BLCMode -> AUTO: restored"])
+
+    def test_a_403_on_the_last_check_is_reported_and_does_not_stop_the_run(self):
+        self.conflicts(fail={122: 403})
+        self.assertEqual(self.restores(), [
+            "restore BLC/enabled -> true, BLC/BLCMode -> AUTO: NOT CHECKED (could not read it back: "
+            "ISAPIAuthError: Insufficient permissions, status=403), set it back by hand"])
+        self.assertTrue(self.report.failed)
+
+    def test_a_403_in_the_table_still_puts_everything_back(self):
+        with self.assertRaises(ISAPIAuthError) as raised:
+            self.conflicts(fail={29: 403})
+        self.assertEqual(raised.exception.status_code, 403)
+        self.assert_left_as_found_but_reported()
+
+    def assert_left_as_found_but_reported(self):
+        self.assertEqual(self.camera.xml, self.found)
+        self.assertTrue(all("NOT" not in line for line in self.restores()), self.restores())
+
     def test_an_authentication_error_while_restoring_stops_the_restore(self):
         with self.assertRaisesRegex(ISAPIError, "status 503"):
             self.conflicts(fail={31: 503}, fail_from=(34, 401))
@@ -720,7 +910,7 @@ class TestConflictsOnADevice(DeviceTest):
 
     def test_an_authentication_error_at_the_end_of_the_restore_stops_the_run(self):
         with self.assertRaises(ISAPIAuthError):
-            self.conflicts(fail_from=(123, 401))
+            self.conflicts(fail_from=(122, 401))
         self.assertEqual(self.restores(), [
             "restore BLC/enabled -> true, BLC/BLCMode -> AUTO: NOT CHECKED (could not read it back: "
             "ISAPIAuthError: Invalid credentials, status=401), set it back by hand"])
@@ -859,6 +1049,62 @@ class TestSettings(unittest.TestCase):
         with patch.dict("os.environ", dict(ENV, CAMERA_VERIFY_SSL="0"), clear=True):
             self.assertFalse(checkisapi.settings_from_env()["verify_ssl"])
 
+    def test_a_host_given_as_a_url(self):
+        cases = (
+            ("http://cam:8080", {}, {}, ("cam", 8080, False)),
+            ("https://cam", {}, {}, ("cam", 443, True)),
+            ("HTTPS://cam:8443/", {}, {}, ("cam", 8443, True)),
+            ("cam:8080", {}, {}, ("cam", 8080, False)),
+            ("https://cam", {"CAMERA_PORT": "9443"}, {}, ("cam", 9443, True)),
+            ("http://cam:8080", {"CAMERA_PORT": "81"}, {}, ("cam", 8080, False)),
+            ("http://cam", {"CAMERA_SSL": "1"}, {}, ("cam", 80, False)),
+            ("http://cam:8080", {}, {"port": 81}, ("cam", 81, False)),
+            ("https://cam", {}, {"ssl": False}, ("cam", 80, False)),
+            ("http://cam", {}, {"ssl": True}, ("cam", 443, True)),
+            ("http://[fe80::1]:8080", {}, {}, ("[fe80::1]", 8080, False)),
+        )
+        for host, env, given, expected in cases:
+            with self.subTest(host=host, env=env, given=given):
+                with patch.dict("os.environ", dict({"CAMERA_HOST": host, "CAMERA_PASSWORD": "pw"}, **env),
+                                clear=True):
+                    cfg = checkisapi.settings_from_env(**given)
+                self.assertEqual((cfg["host"], cfg["port"], cfg["ssl"]), expected)
+
+    def test_the_command_line_can_turn_https_and_the_certificate_check_back(self):
+        with patch.dict("os.environ", dict(ENV, CAMERA_SSL="1", CAMERA_VERIFY_SSL="0"), clear=True):
+            cfg = checkisapi.settings_from_env(ssl=False, verify_ssl=True)
+        self.assertEqual((cfg["ssl"], cfg["verify_ssl"], cfg["port"]), (False, True, 8080))
+
+    def test_yes_and_no_in_the_environment(self):
+        for value, expected in (("1", True), ("TRUE", True), (" yes ", True), ("on", True),
+                                ("0", False), ("false", False), ("No", False), ("off", False), ("", False)):
+            with self.subTest(value=value):
+                with patch.dict("os.environ", {"CAMERA_HOST": "h", "CAMERA_PASSWORD": "pw", "CAMERA_SSL": value},
+                                clear=True):
+                    self.assertIs(checkisapi.settings_from_env()["ssl"], expected)
+
+    def test_a_wrong_value_in_the_environment_stops_with_a_message(self):
+        for env, word in (({"CAMERA_PORT": "abc"}, "CAMERA_PORT"), ({"CAMERA_PORT": "0"}, "CAMERA_PORT"),
+                          ({"CAMERA_PORT": "70000"}, "CAMERA_PORT"), ({"CAMERA_SSL": "maybe"}, "CAMERA_SSL"),
+                          ({"CAMERA_VERIFY_SSL": "nope"}, "CAMERA_VERIFY_SSL"),
+                          ({"CAMERA_HOST": "ftp://cam"}, "http://"), ({"CAMERA_HOST": "cam:abc"}, "port")):
+            with self.subTest(env=env):
+                with patch.dict("os.environ", dict({"CAMERA_HOST": "h", "CAMERA_PASSWORD": "pw"}, **env),
+                                clear=True), self.assertRaises(SystemExit) as raised:
+                    checkisapi.settings_from_env()
+                self.assertIn(word, str(raised.exception))
+
+    def test_a_password_given_needs_no_environment_variable(self):
+        """python -m pyhik.dump asks for it when CAMERA_PASSWORD is not set."""
+        with patch.dict("os.environ", {"CAMERA_HOST": "h"}, clear=True):
+            self.assertEqual(checkisapi.settings_from_env(password="typed")["password"], "typed")
+        with patch.dict("os.environ", {"CAMERA_HOST": "h"}, clear=True), self.assertRaises(SystemExit):
+            checkisapi.settings_from_env()
+
+    def test_an_empty_port_is_the_default(self):
+        with patch.dict("os.environ", {"CAMERA_HOST": "h", "CAMERA_PASSWORD": "pw", "CAMERA_PORT": " "}, clear=True):
+            self.assertEqual(checkisapi.settings_from_env()["port"], 80)
+
     def test_host_on_the_command_line_is_enough(self):
         with patch.dict("os.environ", {"CAMERA_PASSWORD": "pw"}, clear=True):
             self.assertEqual(checkisapi.settings_from_env(host="h")["host"], "h")
@@ -895,6 +1141,31 @@ class TestMain(unittest.TestCase):
         expected = {"host": None, "port": None, "username": None, "ssl": True, "verify_ssl": False}
         client.assert_called_once_with(**expected)
         self.assertEqual(run.call_args.kwargs["overrides"], expected)
+
+    def test_a_rejected_login_stops_with_the_reason(self):
+        lines = []
+        with patch.object(checkisapi, "client_from_env"), \
+                patch.object(checkisapi, "run", side_effect=ISAPIAuthError("Invalid credentials", 401)), \
+                patch("builtins.print", side_effect=lambda *a: lines.append(" ".join(map(str, a)))):
+            self.assertEqual(checkisapi.main([]), 2)
+        self.assertTrue(lines[-1].startswith("the device rejected the login, stopping"), lines)
+
+    def test_no_ssl_and_verify_reach_the_client_and_the_checks(self):
+        with patch.object(checkisapi, "client_from_env") as client, \
+                patch.object(checkisapi, "run", return_value=0) as run:
+            checkisapi.main(["--no-ssl", "--verify"])
+        expected = {"host": None, "port": None, "username": None, "ssl": False, "verify_ssl": True}
+        client.assert_called_once_with(**expected)
+        self.assertEqual(run.call_args.kwargs["overrides"], expected)
+
+    def test_a_port_that_is_not_a_number_is_refused(self):
+        for port in ("abc", "0", "65536"):
+            with self.subTest(port=port):
+                with patch.object(checkisapi, "client_from_env") as client, patch("sys.stderr"), \
+                        self.assertRaises(SystemExit) as raised:
+                    checkisapi.main(["--port", port])
+                self.assertEqual(raised.exception.code, 2)
+                client.assert_not_called()
 
     def test_not_given_means_the_environment(self):
         with patch.object(checkisapi, "client_from_env") as client, \
@@ -949,9 +1220,58 @@ class TestBadPassword(unittest.TestCase):
         self.assertEqual(self.check(None, "DS-2CD2385G1-I20190101AAWRD12345678", False),
                          [("ISAPIClient", "FAIL"), ("HikCamera.auth_failed", "FAIL")])
 
+    def test_a_host_given_as_a_url_gets_no_second_scheme(self):
+        camera = MagicMock(get_id=None, auth_failed=True)
+        with patch.dict("os.environ", dict(ENV, CAMERA_HOST="http://cam:8081"), clear=True), \
+                patch.object(checkisapi, "ISAPIClient") as new_client, \
+                patch("pyhik.hikvision.HikCamera", return_value=camera) as new_camera:
+            new_client.return_value.get_image_channels.side_effect = E401
+            checkisapi.check_bad_password(checkisapi.Report(lambda line: None), lambda line: None)
+        self.assertEqual(new_client.call_args.kwargs["host"], "cam")
+        self.assertEqual(new_client.call_args.kwargs["port"], 8081)
+        self.assertEqual(new_camera.call_args.args[:2], ("http://cam", 8081))
+
     def test_another_error_is_not_an_authentication_failure(self):
         self.assertEqual(self.check(NO_CONNECTION, None, False),
                          [("ISAPIClient", "FAIL"), ("HikCamera.auth_failed", "FAIL")])
+
+
+class LoginCounter(BaseHTTPRequestHandler):
+    """A device on this machine that rejects every login, and counts them."""
+
+    logins = []
+
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        scheme = self.headers.get("Authorization", "").split(" ")[0]
+        if scheme:
+            self.logins.append((scheme, self.path))
+        self.send_response(401)
+        self.send_header("WWW-Authenticate", 'Digest realm="IP Camera", qop="auth", nonce="0123abcd"')
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+
+class TestBadPasswordLogins(unittest.TestCase):
+    """What the docs say --bad-password costs: each client tries Digest and Basic."""
+
+    def test_four_failed_logins(self):
+        server = HTTPServer(("127.0.0.1", 0), LoginCounter)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        LoginCounter.logins = []
+        env = {"CAMERA_HOST": "127.0.0.1", "CAMERA_PORT": str(server.server_port), "CAMERA_PASSWORD": "pw"}
+        report = checkisapi.Report(lambda line: None)
+        with patch.dict("os.environ", env, clear=True), \
+                patch.object(logging.getLogger("pyhik"), "disabled", True):
+            checkisapi.check_bad_password(report, lambda line: None)
+        self.assertEqual([status for _, status, _ in report.results], ["PASS", "PASS"])
+        self.assertEqual(sorted(scheme for scheme, _ in LoginCounter.logins),
+                         ["Basic", "Basic", "Digest", "Digest"])
 
 
 class TestPackageCommand(unittest.TestCase):

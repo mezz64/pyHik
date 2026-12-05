@@ -25,7 +25,7 @@ python -m venv .venv && . .venv/bin/activate && pip install -e .
 ## Required Environment Variables
 
 ```bash
-export CAMERA_HOST=192.168.1.100 # IP address or hostname of your camera or NVR.
+export CAMERA_HOST=192.168.1.100 # IP address or hostname of your camera or NVR, or a URL such as http://cam:8080
 export CAMERA_USERNAME=admin
 export CAMERA_PASSWORD='passwd123'
 ```
@@ -34,18 +34,23 @@ export CAMERA_PASSWORD='passwd123'
 ## Optional Environment Variables
 
 ```bash
-export CAMERA_PORT=8080    # Custom port (default: 80, or 443 with CAMERA_SSL=1)
-export CAMERA_SSL=1        # Use HTTPS. The port alone does not: with port 443, set this too
+export CAMERA_PORT=8080    # Custom port (default: the one in CAMERA_HOST, else 80, or 443 with HTTPS)
+export CAMERA_SSL=1        # Use HTTPS (or give CAMERA_HOST as https://...). The port alone does not: with port 443, set this too
 export CAMERA_VERIFY_SSL=0 # Disable SSL cert verification
 ```
 
+`CAMERA_SSL` and `CAMERA_VERIFY_SSL` take 1 or 0 (or true/false, yes/no, on/off). A value the
+script does not understand, or a `CAMERA_PORT` that is not a port number, stops it with a message.
+
 You may also use arguments:
 
-* `--host IP/hostname` (`CAMERA_HOST=...`)
+* `--host IP/hostname` (`CAMERA_HOST=...`; a URL too)
 * `--username admin`   (`CAMERA_USERNAME=...`)
 * `--port 8080`        (`CAMERA_PORT=...`)
-* `--ssl`              (`CAMERA_SSL=1`; HTTPS, on port 443 unless a port is given)
-* `--no-verify`        (`CAMERA_VERIFY_SSL=0`)
+* `--ssl` / `--no-ssl` (`CAMERA_SSL=1` / `0`; HTTPS on port 443 unless a port is given, or HTTP)
+* `--verify` / `--no-verify` (`CAMERA_VERIFY_SSL=1` / `0`)
+
+The arguments win over the environment, and over the scheme and port of a host given as a URL.
 
 ## What to run
 
@@ -54,7 +59,7 @@ You may also use arguments:
 | `python -m pyhik checkisapi` | channels, settings (with options and ranges), current values | No |
 | `python -m pyhik checkisapi --write` | changes one number by one step (brightness), reads it back, restores it. With `--path` it can change a switch or a select instead (see below). If the change switched another setting off to make room, that one is put back too | Briefly |
 | `python -m pyhik checkisapi --conflicts` | WDR, HLC, BLC and defog cannot all be on together. For every pair that the device offers it turns one on, then the other and prints a table of what happened. Checks that pyhik switches the other one off by itself and shows the refusal code the device used | Briefly (restores everything) |
-| `python -m pyhik checkisapi --bad-password` | a wrong password is reported as an authentication failure by each client: `ISAPIAuthError` 401 from `ISAPIClient` and `HikCamera.auth_failed` | No but it makes at least two failed logins and the device may log them. Do not use it on an account close to being locked |
+| `python -m pyhik checkisapi --bad-password` | a wrong password is reported as an authentication failure by each client: `ISAPIAuthError` 401 from `ISAPIClient` and `HikCamera.auth_failed` | No but it makes at least four failed logins (each client tries Digest, then Basic) and the device may log them. Do not use it on an account close to being locked |
 | `python -m pyhik checkisapi --all` | all of the above | Briefly |
 | add `--proxy` / `--no-proxy` | force the NVR (ImageProxy) or the camera endpoints. Normally not needed: the script uses the NVR endpoints for an NVR or DVR, and for any device whose camera image endpoints fail while the NVR endpoints work | as above |
 | add `--channel N` | use channel ID N instead of the first listed | as above |
@@ -128,12 +133,15 @@ If you report an issue, say whether the NVR is a Hikvision or a rebranded one.
 ### When the device information cannot be read
 
 If the device information request fails, the script prints, for example,
-`device: model=? (ISAPIError: Request failed with status 503), ...` and carries on: it asks
-only once, and falls back to trying the camera endpoints and then the NVR endpoints. That line
-is not a failure of the check. Please include it in a report, because it has the error.
+`device: model=?, type=?, firmware=? (ISAPIError: Request failed with status 503)` and carries
+on: it asks only once, and falls back to trying the camera endpoints and then the NVR endpoints.
+That line is not a failure of the check. Please include it in a report, because it has the error.
+An account that may not read the device information (403) is carried on from the same way.
 
-A rejected login or a missing permission (401 or 403) is not carried on from: the run
-stops at that request, here as everywhere else; a wrong password is not tried again.
+A rejected login (401) is not carried on from: the run stops at that request, here as
+everywhere else; a wrong password is not tried again. A missing permission (403) does not count
+toward the device's lock of the account: a setting the check changed is still put back after one,
+that check is reported as failed (`not permitted`), and the other checks and the summary still run.
 
 ## Reporting a problem
 

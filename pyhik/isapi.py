@@ -593,13 +593,16 @@ class ISAPIClient:
             raise ISAPIConnectionError(f"Request failed: {err}") from err
 
         if response.status_code == 401:
-            raise ISAPIAuthError("Invalid credentials")
+            raise ISAPIAuthError("Invalid credentials", 401)
         if response.status_code == 403:
-            raise ISAPIAuthError("Insufficient permissions")
+            raise ISAPIAuthError("Insufficient permissions", 403)
         if response.status_code == 404:
-            raise ISAPINotFoundError(f"Endpoint not found: {endpoint}")
+            raise ISAPINotFoundError(f"Endpoint not found: {endpoint}", 404)
         if response.status_code >= 400:
-            raise ISAPIError(f"Request failed with status {response.status_code}")
+            raise ISAPIError(
+                f"Request failed with status {response.status_code}",
+                response.status_code,
+            )
 
         content_type = response.headers.get("content-type", "")
         if "image" in content_type or "octet-stream" in content_type:
@@ -608,10 +611,27 @@ class ISAPIClient:
         return self._parse_xml(response.text)
 
     def get_device_info(self) -> Dict[str, Any]:
-        """Get device information."""
+        """Get device information.
+
+        The answer is kept, for the other device getters too, once it is a
+        real ``DeviceInfo`` document. Anything else is not kept, so the next
+        call asks again: an error (a 404 too: some devices answer it while
+        their web server starts), or a reply without a ``DeviceInfo``
+        element, such as an HTML page or a cut-off body from a device that
+        is still booting, which gives an empty dict.
+
+        Raises:
+            ISAPIConnectionError: Connection failed.
+            ISAPIAuthError: 401, or not permitted (403).
+            ISAPINotFoundError: 404.
+            ISAPIError: Other errors.
+        """
         if not self._device_info:
             response = self.request(HTTPMethod.GET, ENDPOINT_DEVICE_INFO)
-            self._device_info = response.get("DeviceInfo", {})
+            info = response.get("DeviceInfo") if isinstance(response, dict) else None
+            if not isinstance(info, dict):
+                return {}
+            self._device_info = info
         return self._device_info
 
     def get_device_serial(self) -> str:
