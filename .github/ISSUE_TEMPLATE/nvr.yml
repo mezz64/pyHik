@@ -1,0 +1,93 @@
+name: NVR
+description: A problem with an NVR or DVR, or with a camera reached through one.
+title: "[NVR] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. [TROUBLESHOOTING.md](https://github.com/mezz64/pyHik/blob/master/TROUBLESHOOTING.md) shows how to get the debug log and the files asked for below.
+
+        **Before you send anything, look through it:** remove host names, IP addresses, user names and anything else that identifies you. Never include a password, a serial number or a MAC address.
+  - type: input
+    id: model
+    attributes:
+      label: NVR model
+      description: As on its label or in its web page, for example DS-7608NI-K2. Say if it is rebranded, and the brand.
+    validations:
+      required: true
+  - type: input
+    id: firmware
+    attributes:
+      label: NVR firmware version
+      description: From the NVR's web page (Configuration > System > System Settings), for example V4.30.085 build 200916.
+    validations:
+      required: true
+  - type: textarea
+    id: cameras
+    attributes:
+      label: Cameras concerned
+      description: For each camera the problem is about, its channel number on the NVR, its model and its firmware (`device-<model>.txt` from `python -m pyhik dump` lists them). Also say how it is added to the NVR (Hikvision protocol or ONVIF), and whether it is on the NVR's PoE ports.
+      placeholder: |
+        Channel 2: DS-2CD2385G1-I, V5.6.5 build 190923, Hikvision protocol, PoE port
+    validations:
+      required: true
+  - type: input
+    id: pyhik
+    attributes:
+      label: pyhik version
+      description: "`pip show pyhik`. If you use pyhik through a program and do not know it, that program's version."
+    validations:
+      required: true
+  - type: dropdown
+    id: used-through
+    attributes:
+      label: Used through
+      description: pyhik is used by your own code, or by a program built on it.
+      options:
+        - My own script or program
+        - Home Assistant (Hikvision integration)
+        - Another program or library (say which, and its version, below)
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: What is it about?
+      multiple: true
+      options:
+        - Events (motion, line crossing, intrusion, tamper, I/O, disk, ...)
+        - Image settings of a camera on the NVR
+        - Detections turned on or off
+        - Alarm inputs, outputs or holidays (the NVR's or a camera's)
+        - Snapshots or video streams
+        - Channels missing or wrong
+        - Connecting or logging in
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened, and what you expected
+      description: What you did, step by step, and on which channel. For a setting, say whether it really changed on the camera (its own web page, or the NVR's, shows the truth).
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Debug log
+      description: pyhik's debug log around the problem (TROUBLESHOOTING.md, section 1). It is shown as code.
+      render: text
+  - type: textarea
+    id: files
+    attributes:
+      label: Files from python -m pyhik dump
+      description: |
+        Run `python -m pyhik dump` against the NVR (it saves every camera on it; `--channel 2` for one), add `--with-events --stream` for a problem with events, zip the folder it prints, and drag the zip here. For an image setting, paste the output of `python -m pyhik checkisapi --channel <N>` too.
+  - type: checkboxes
+    id: private
+    attributes:
+      label: Private information
+      options:
+        - label: I looked through what I am sending and removed passwords, serial numbers, MAC addresses, IP addresses and names.
+          required: true

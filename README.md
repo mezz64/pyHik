@@ -217,8 +217,20 @@ client.set_holiday_enabled("1", True)
 ### Checking the ISAPI image settings
 
 `python -m pyhik checkisapi` tries the image settings code against a real camera or NVR.
-[TESTING.md](TESTING.md) has the instructions to use it and can be used to report a
-problem.
+[TESTING.md](TESTING.md) has the instructions to use it.
+
+# Troubleshooting and reporting a problem
+
+[TROUBLESHOOTING.md](TROUBLESHOOTING.md) shows how to turn on pyhik's debug log, how to save
+what your device sends with `python -m pyhik dump` (image settings, event documents and the
+live event stream, XML or JSON, with addresses and names redacted), and what to put in an
+issue. When you [open an issue](https://github.com/mezz64/pyHik/issues/new/choose), pick
+**Camera** or **NVR**: the form lists what to give.
+
+```bash
+python -m pyhik dump                          # image settings, read-only
+python -m pyhik dump --with-events --stream   # also the event documents and 60 s of the event stream
+```
 
 
 # TODO
