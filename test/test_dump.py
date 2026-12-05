@@ -13,6 +13,7 @@ from pyhik.dump import (
     EXIT_OK,
     EXIT_PARTIAL,
     clean_stream,
+    complete_parts,
     dump,
     main,
     parse_channel_ids,
@@ -125,6 +126,9 @@ class TestCamera(DumpTestCase):
         # The full path is shown, and where to send the files.
         self.assertIn(str(self.output.resolve()), self.messages[-2])
         self.assertIn("https://github.com/mezz64/pyHik/issues/new/choose", self.messages[-1])
+        # Which form fits which case: a device that works shares its files for the tests.
+        self.assertIn("\"Share a device's files\" if the device works", self.messages[-1])
+        self.assertIn("\"Camera\" or \"NVR\" to report a problem", self.messages[-1])
 
     def test_only_read_requests_are_sent(self):
         client = FakeClient(camera_routes())
@@ -590,6 +594,44 @@ class TestStream(DumpTestCase):
         self.assertIn("<eventType>VMD</eventType>",
                       (self.output / "alert_stream-DS-2CD2385G1-I.txt").read_text())
 
+    def stream_note(self, name="alert_stream-DS-2CD2385G1-I.txt"):
+        notes = (self.output / "device-DS-2CD2385G1-I.txt").read_text().splitlines()
+        return next(line for line in notes if line.startswith(name + ":"))
+
+    def test_a_stream_that_ends_in_an_event_is_kept_whole(self):
+        body = multipart((b"application/xml", alert()), (b"application/xml", alert(b"videoloss")))
+        self.run_stream(FakeStream(chunks=[body]))
+        self.assertEqual(self.stream_note(), "alert_stream-DS-2CD2385G1-I.txt: /ISAPI/Event/notification/"
+                                             "alertStream, 60 s, 2 event(s), 0 picture(s) left out")
+        self.assertEqual((self.output / "alert_stream-DS-2CD2385G1-I.txt").read_bytes(),
+                         redact(body.decode()).encode())
+
+    def test_an_xml_stream_that_ends_in_the_middle_of_an_event(self):
+        """The recording ends wherever the data is: the saved file is a whole fixture all the same."""
+        lines = alert().replace(b"><", b">\r\n<")
+        whole = multipart(*[(b"application/xml", lines)] * 3)
+        body = whole + multipart((b"application/xml", lines))[:-120]
+        code, _ = self.run_stream(FakeStream(chunks=[body[:300], body[300:]]))
+        self.assertEqual(code, EXIT_OK)
+        saved = (self.output / "alert_stream-DS-2CD2385G1-I.txt").read_bytes()
+        self.assertEqual(saved, redact(whole[:-2].decode()).encode(), "up to the last boundary line")
+        self.assertEqual(len(events_read_by_pyhik(saved)), 3)
+        self.assertEqual(clean_stream(saved)[1], 3, "as the fixture test counts them")
+        self.assertEqual(self.stream_note(), "alert_stream-DS-2CD2385G1-I.txt: /ISAPI/Event/notification/"
+                                             "alertStream, 60 s, 3 event(s), 0 picture(s) left out, the last "
+                                             "part left out as the recording ended in it")
+
+    def test_a_json_stream_that_ends_in_the_middle_of_an_event(self):
+        stream = FakeStream(chunks=[JSON_STREAM[:-40]], content_type='multipart/mixed; boundary="MIME_boundary"')
+        self.run_stream(stream)
+        saved = (self.output / "alert_stream_json-DS-2CD2385G1-I.txt").read_bytes()
+        whole = JSON_STREAM[:JSON_STREAM.rindex(b"\r\n--MIME_boundary")]
+        self.assertEqual(saved, redact(whole.decode()).encode())
+        self.assertEqual(len(events_read_by_pyhik(saved)), 20)
+        self.assertEqual(clean_stream(saved)[1], 20)
+        self.assertTrue(self.stream_note("alert_stream_json-DS-2CD2385G1-I.txt").endswith(
+            "20 event(s) (JSON), 0 picture(s) left out, the last part left out as the recording ended in it"))
+
     def test_recording_stops_after_the_given_time(self):
         times = iter([0, 10, 61, 70])
         stream = FakeStream(chunks=[alert(), alert(), alert(), alert()])
@@ -688,6 +730,48 @@ class TestHelpers(unittest.TestCase):
         stripped, count = strip_pictures(stream, b"MIME_boundary")
         self.assertEqual(count, 1)
         self.assertEqual(stripped, b"Content-Type: image/jpeg\r\n\r\n\r\n--MIME_boundary\r\n" + alert())
+
+    def test_complete_parts(self):
+        xml = multipart((b"application/xml", alert()))
+        part = b"--boundary\r\nContent-Type: application/json\r\n\r\n"
+        event = b'{\n\t"eventType":\t"VMD",\n\t"eventState":\t"active"\n}'
+        jpeg = b"--boundary\r\nContent-Type: image/jpeg\r\nContent-Length: 900\r\n\r\n\xff\xd8\xff\xe0 face"
+        kept = (
+            ("ends with an event", xml * 2),
+            ("ends with its boundary line", xml * 2 + b"--boundary\r\n"),
+            ("ends with the closing boundary", xml * 2 + b"--boundary--\r\n"),
+            ("ends with white space after the boundary", xml + b"--boundary\r\n\r\n"),
+            ("a whole JSON event", part + event + b"\r\n" + part + event),
+            ("a whole event in a namespace", xml + b"--boundary\r\n\r\n<a:EventNotificationAlert "
+             b"xmlns:a='x'><a:eventType>VMD</a:eventType></a:EventNotificationAlert>"),
+            ("no boundary, whole events", alert() + b"\r\n" + alert()),
+            ("no boundary, nothing to read", b"garbage"),
+        )
+        for name, stream in kept:
+            with self.subTest(name):
+                self.assertEqual(complete_parts(stream), (stream, False))
+        cut = (
+            ("an XML event cut off", xml * 2 + xml[:-60], (xml * 2)[:-2]),
+            ("a JSON event cut off", part + event + b"\r\n" + part + event[:-5], part + event),
+            ("a JSON part with only its headers", part + event + b"\r\n" + part, part + event),
+            ("cut off in the headers", xml + b"--boundary\r\nContent-Ty", xml[:-2]),
+            ("JSON that is not UTF-8", xml + part + b'{"eventType": "\xff"}', xml[:-2]),
+            ("cut off in a header that ends in a digit", xml + b"--boundary\r\nContent-Length: 2", xml[:-2]),
+            ("an event cut off before the closing boundary", xml + part + event[:-5] + b"\r\n--boundary--\r\n",
+             xml[:-2]),
+            ("a picture cut off", xml + jpeg, xml[:-2]),
+            ("the only part cut off", xml[:-60], b""),
+            ("no boundary, an XML event cut off", alert() + b"\r\n" + alert()[:-30], alert() + b"\r\n"),
+            ("no boundary, on one line", alert() + alert()[:-30], b""),
+        )
+        for name, stream, expected in cut:
+            with self.subTest(name):
+                self.assertEqual(complete_parts(stream), (expected, True))
+        # The boundary of the stream's header, when the stream does not open with it.
+        stream = b"preamble\r\n--MIME\r\n\r\n" + alert() + b"\r\n--MIME\r\n\r\n" + alert()[:40]
+        self.assertEqual(complete_parts(stream, b"MIME"), (stream[:stream.rindex(b"\r\n--MIME")], True))
+        # Without it, the XML event left open is cut off from the line it starts on.
+        self.assertEqual(complete_parts(stream), (stream[:stream.rindex(b"<")], True))
 
     def test_strip_pictures_without_a_boundary(self):
         # Nothing says where a picture without a length ends: the rest goes with it.

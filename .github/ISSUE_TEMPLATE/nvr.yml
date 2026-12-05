@@ -8,6 +8,8 @@ body:
         Thanks for the report. [TROUBLESHOOTING.md](https://github.com/mezz64/pyHik/blob/master/TROUBLESHOOTING.md) shows how to get the debug log and the files asked for below.
 
         **Before you send anything, look through it:** remove host names, IP addresses, user names and anything else that identifies you. Never include a password, a serial number or a MAC address.
+
+        Your device works and you only want to share its files for the tests? Use **Share a device's files** instead.
   - type: input
     id: model
     attributes:

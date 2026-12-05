@@ -1,0 +1,65 @@
+name: Share a device's files
+description: Add a camera, NVR or door station (a new model, a rebranded one or a new firmware) to pyhik's tests.
+title: "[Device files] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks! The files are added to pyhik's test fixtures, so every test run checks your device. [CONTRIBUTING.md](https://github.com/mezz64/pyHik/blob/master/CONTRIBUTING.md#share-a-devices-files) has the steps:
+
+        1. Run `python -m pyhik dump` (add `--with-events --stream` for a device whose events matter, and trigger some events while it records).
+        2. Look through the files: remove anything you do not want to share.
+        3. Zip the folder it prints and drag the zip into the field below.
+
+        Something does not work? Use the **Camera** or **NVR** form instead.
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Kind of device
+      options:
+        - Camera
+        - NVR or DVR
+        - Door station or intercom
+        - Something else (say which below)
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Model on the label
+      description: As printed on the device or its box, for example DS-2CD2385G1-I. `device-<model>.txt` has the model the device reports; for a rebranded device the two may differ.
+    validations:
+      required: true
+  - type: input
+    id: brand
+    attributes:
+      label: Brand, if it is not Hikvision
+      description: For a rebranded device (LTS, Annke, ...).
+  - type: input
+    id: firmware
+    attributes:
+      label: Firmware version
+      description: As in `device-<model>.txt`, or the device's web page.
+    validations:
+      required: true
+  - type: textarea
+    id: files
+    attributes:
+      label: The zipped folder from python -m pyhik dump
+      description: Drag the zip here. For an NVR, `device-<model>.txt` in it lists the camera on each channel.
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything else
+      description: For example which events you triggered while the stream recorded, or settings that behave oddly.
+  - type: checkboxes
+    id: agreement
+    attributes:
+      label: Permission and private information
+      options:
+        - label: I agree that these files are added to pyhik's test fixtures, under the project's MIT license.
+          required: true
+        - label: I looked through the files and removed anything I do not want to share (passwords, serial numbers, MAC addresses, IP addresses, names).
+          required: true
