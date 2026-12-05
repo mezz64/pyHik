@@ -18,7 +18,7 @@ long_description = (Path(__file__).parent / 'README.md').read_text(encoding='utf
 setup(
     name='pyHik',
     packages=['pyhik'],
-    version='0.5.0',
+    version='0.5.1',
     description='Python API for Hikvision cameras and NVRs - event streaming, ISAPI access, and device control.',
     long_description=long_description,
     long_description_content_type='text/markdown',
