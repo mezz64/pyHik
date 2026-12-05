@@ -182,15 +182,23 @@ def _info_text(device_info, key):
     return value.strip() if isinstance(value, str) else ''
 
 
+def _serial_number(value):
+    """Return a serial number as reported, or '' for a placeholder (see _real_value)."""
+    return value if _real_value(value.lower()) else ''
+
+
 def _mac_address(value):
     """Return a MAC address as aa:bb:cc:dd:ee:ff, the form device trackers match.
 
     A value that is not 12 hex digits once its ``:``, ``-`` or ``.`` separators
-    are taken out is returned as it is.
+    are taken out is returned as it is. A placeholder, which many devices share
+    (00:00:00:00:00:00, N/A; see _real_value), is returned as ''.
     """
-    digits = re.sub(r'[:.-]', '', value)
-    if re.fullmatch(r'[0-9A-Fa-f]{12}', digits):
-        return ':'.join(digits[i:i + 2] for i in range(0, 12, 2)).lower()
+    digits = re.sub(r'[:.-]', '', value).lower()
+    if not _real_value(digits):
+        return ''
+    if re.fullmatch(r'[0-9a-f]{12}', digits):
+        return ':'.join(digits[i:i + 2] for i in range(0, 12, 2))
     return value
 
 
@@ -637,7 +645,8 @@ class HikCamera(object):
         self.firmware_version = (device_info.get('firmwareVersion') or '').strip()
         self.firmware_build = (device_info.get('firmwareReleasedDate') or '').strip()
         # As the device reports them; the MAC as aa:bb:cc:dd:ee:ff when it is one.
-        self.serial_number = _info_text(device_info, 'serialNumber')
+        # A placeholder is '', as for get_id: many devices report the same one.
+        self.serial_number = _serial_number(_info_text(device_info, 'serialNumber'))
         self.mac_address = _mac_address(_info_text(device_info, 'macAddress'))
 
         # Recorders (NVR/DVR) use different snapshot and stream URLs than
