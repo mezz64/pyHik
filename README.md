@@ -233,6 +233,12 @@ python -m pyhik dump                          # image settings, read-only
 python -m pyhik dump --with-events --stream   # also the event documents and 60 s of the event stream
 ```
 
+# Contributing
+
+Your device is not in pyhik's tests yet, or it is rebranded, or it has a new firmware? Its
+files from `python -m pyhik dump` help: every model in the test fixtures is checked by every
+test run. [CONTRIBUTING.md](CONTRIBUTING.md) shows how to share them (the **Share a device's
+files** issue form), how to add them to the tests yourself, and how to send a code change.
 
 # TODO
 

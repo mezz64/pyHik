@@ -3,3 +3,6 @@ contact_links:
   - name: Troubleshooting guide
     url: https://github.com/mezz64/pyHik/blob/master/TROUBLESHOOTING.md
     about: How to turn on the debug log and capture what your device sends, before you open an issue.
+  - name: Contributing guide
+    url: https://github.com/mezz64/pyHik/blob/master/CONTRIBUTING.md
+    about: How to share a device's files, add them to the tests yourself, or change the code.

@@ -39,6 +39,7 @@ Licensed under the MIT license.
 import argparse
 from datetime import datetime
 import getpass
+import json
 import os
 from pathlib import Path
 import re
@@ -118,6 +119,8 @@ _PICTURE_PART = re.compile(
 )
 _CONTENT_LENGTH = re.compile(rb"^(Content-Length:[ \t]*)(\d+)", re.I | re.M)
 _TEXT = re.compile(rb"[\t\r\n\x20-\x7e]*")
+_EVENT_START = re.compile(rb"<(?:[\w.-]+:)?EventNotificationAlert\b")
+_EVENT_END = re.compile(rb"</(?:[\w.-]+:)?EventNotificationAlert\s*>")
 _BOUNDARY_PARAMETER = re.compile(r'boundary\s*=\s*(?:"([^"]+)"|([^\s;]+))', re.I)
 
 EXIT_OK = 0
@@ -264,6 +267,50 @@ def strip_pictures(content: bytes, boundary: Optional[bytes] = None) -> Tuple[by
         position = end
     pieces.append(content[position:])
     return b"".join(pieces), pictures
+
+
+def _whole_event(part: bytes) -> bool:
+    """Whether a part of a stream holds a whole event: XML up to its closing tag, or JSON that parses."""
+    start = _EVENT_START.search(part)
+    if start is not None:
+        return _EVENT_END.search(part, start.end()) is not None
+    brace = part.find(b"{")
+    if brace < 0:
+        return False
+    try:
+        json.JSONDecoder().raw_decode(part[brace:].decode("utf-8"))  # an object, as it opens with "{"
+    except ValueError:  # cut off, or not UTF-8
+        return False
+    return True
+
+
+def complete_parts(content: bytes, boundary: Optional[bytes] = None) -> Tuple[bytes, bool]:
+    """Cut a recorded alert stream back to its last whole part.
+
+    The recording ends at its end time wherever the data is, often in the middle
+    of an event, which the stream reader then cannot parse. The last part is kept
+    when it holds a whole event (XML up to its closing tag, or JSON that parses),
+    or nothing but white space; otherwise the stream ends where the boundary line
+    of that part starts (``boundary``, from the Content-Type header, else the line
+    the stream opens with). A stream without a boundary loses an XML event left
+    open at its end, from the line it starts on. Returns the stream and whether
+    anything was cut.
+    """
+    boundary = boundary or _boundary_in(content)
+    if boundary:
+        # Not the closing boundary (--boundary--): the part before it may be cut off too.
+        lines = list(re.finditer(rb"(?:^|\r?\n)--" + re.escape(boundary) + rb"[ \t]*(?:\r?\n|$)", content))
+        if not lines:
+            return content, False
+        last = lines[-1]
+        part = content[last.end():]
+        if not part.strip() or _whole_event(part):
+            return content, False
+        return content[:last.start()], True
+    starts = list(_EVENT_START.finditer(content))
+    if not starts or _EVENT_END.search(content, starts[-1].end()) is not None:
+        return content, False
+    return content[:content.rfind(b"\n", 0, starts[-1].start()) + 1], True
 
 
 def clean_stream(content: bytes, boundary: Optional[bytes] = None) -> Tuple[bytes, int, int, bool]:
@@ -566,14 +613,17 @@ def dump(
                 problems.append(("event stream", used))
                 log("  event stream: %s" % used)
             else:
+                # Every part saved is whole, so that the file is a test fixture as it is.
+                content, cut = complete_parts(content, stream_boundary(content_type))
                 cleaned, events, pictures, is_json = clean_stream(content, stream_boundary(content_type))
                 # As the test fixtures are named: alert_stream_json-<model>.txt for JSON.
                 filename = "alert_stream%s-%s.txt" % ("_json" if is_json else "", prefix)
                 (output / filename).write_bytes(cleaned)
                 saved.append(filename)
                 notes.append(
-                    "%s: %s, %g s, %d event(s)%s, %d picture(s) left out"
-                    % (filename, used, stream_seconds, events, " (JSON)" if is_json else "", pictures)
+                    "%s: %s, %g s, %d event(s)%s, %d picture(s) left out%s"
+                    % (filename, used, stream_seconds, events, " (JSON)" if is_json else "", pictures,
+                       ", the last part left out as the recording ended in it" if cut else "")
                 )
                 log("  %s -> %s (%d events)" % (used, filename, events))
     except _LoginRejected as rejected:
@@ -599,10 +649,10 @@ def dump(
     (output / summary).write_text("\n".join(lines) + "\n", encoding="utf-8")
 
     log("Saved %d file(s) and %s in %s" % (len(saved), summary, output.resolve()))
-    log(
-        "Look through the files, then zip the folder and attach it to an issue (pick Camera or NVR) at "
-        "https://github.com/mezz64/pyHik/issues/new/choose, or add the files to test/fixtures/ in a pull request."
-    )
+    log("Look through the files, zip the folder, and attach it to an issue at "
+        "https://github.com/mezz64/pyHik/issues/new/choose: pick \"Share a device's files\" if the "
+        "device works (its files can then go into pyhik's tests), or \"Camera\" or \"NVR\" to report "
+        "a problem. CONTRIBUTING.md shows how to add the files to test/fixtures/ yourself.")
     if stopped:
         return EXIT_FAILED
     return EXIT_PARTIAL if problems else EXIT_OK
