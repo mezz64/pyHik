@@ -457,6 +457,7 @@ class ISAPIClient:
         ssl: bool = False,
         verify_ssl: bool = True,
         rtsp_port: int = 554,
+        request_guard: Optional[Callable[[], None]] = None,
     ) -> None:
         """Initialize the ISAPI client.
 
@@ -468,6 +469,12 @@ class ISAPIClient:
             ssl: Use HTTPS if True.
             verify_ssl: Verify SSL certificates.
             rtsp_port: RTSP port for streaming (default 554).
+            request_guard: Called before every HTTP request the client
+                sends, with the credentials, including those inside one
+                method (``get_image_settings()`` sends two) and the check
+                for Digest authentication. If it raises, the request is not
+                sent and the exception reaches the caller. See
+                :attr:`request_guard`.
         """
         # Parse the host to extract clean hostname and handle URLs with scheme/port
         protocol = "https" if ssl else "http"
@@ -487,6 +494,16 @@ class ISAPIClient:
         self._session = requests.Session()
         self._session.verify = verify_ssl
         self._auth: Optional[Union[HTTPBasicAuth, HTTPDigestAuth]] = None
+        # Called before each request; can be set or cleared at any time.
+        #
+        # For a caller that learns elsewhere that the device rejects the
+        # credentials, for example from the alert stream of HikCamera, which
+        # has its own connection: the guard raises then, such as
+        # ``ISAPIAuthError("...", 401)``, so that no request already under way
+        # sends the rejected password again. Repeated failed logins can lock
+        # the account. Raise an ISAPIError, or a subclass, so that callers
+        # handle it as they handle errors from the device.
+        self.request_guard: Optional[Callable[[], None]] = request_guard
         self._device_info: Dict[str, Any] = {}
         self._capabilities: Optional[DeviceCapabilities] = None
 
@@ -504,10 +521,17 @@ class ISAPIClient:
         # Fall back to basic auth
         self._auth = HTTPBasicAuth(self.username, self.password)
 
+    def _check_request_guard(self) -> None:
+        """Call the request guard, if any: it raises to stop the request."""
+        if self.request_guard is not None:
+            self.request_guard()
+
     def _check_digest_auth(self) -> Optional[HTTPDigestAuth]:
         """Return Digest authentication if the device accepts it, else None."""
         url = f"{self.base_url}{ENDPOINT_DEVICE_INFO}"
         digest_auth = HTTPDigestAuth(self.username, self.password)
+        # Outside the try: what the guard raises is not a failed check.
+        self._check_request_guard()
         try:
             response = self._session.get(url, auth=digest_auth, timeout=REQUEST_TIMEOUT)
         except Exception:
@@ -553,6 +577,7 @@ class ISAPIClient:
 
         url = f"{self.base_url}{endpoint}"
 
+        self._check_request_guard()
         try:
             if method == HTTPMethod.GET:
                 response = self._session.get(
@@ -1597,6 +1622,7 @@ class ISAPIClient:
         headers: Optional[Dict[str, str]],
     ) -> requests.Response:
         """Send one request with the current authentication."""
+        self._check_request_guard()
         try:
             return self._session.request(
                 http_method,

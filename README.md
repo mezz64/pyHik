@@ -104,6 +104,24 @@ with ISAPIClient('X.X.X.X', port=80, username='admin', password='1234') as clien
 * `set_image_linked_setting(setting, value, channel=1, proxy=False)` - set a select that also controls an `enabled` flag, such as BLC mode
 * `put_image_settings(changes, channel=1, proxy=False)` - lower level: write several `{path: value}` changes in one request, without conflict handling
 * `get_image_channels(proxy=False)` - list the channel IDs that have image settings (`ImageChannelInfo`)
+* `request_guard` - optional callable, also an `ISAPIClient(..., request_guard=...)` argument, called before every request the client sends; if it raises, the request is not sent. Use it to stop at once when the credentials were rejected elsewhere (see [Rejected credentials](#rejected-credentials))
+
+### Rejected credentials
+
+A method can send more than one request: `get_image_settings()` reads the capabilities, then the values. A 401 on one request raises `ISAPIAuthError` before the next is sent. When another connection learns that the device rejects the password, for example the alert stream of `HikCamera`, a request guard stops the requests of the client too, including those of a method already under way:
+
+```python
+rejected = False
+
+def guard():
+    if rejected:
+        raise ISAPIAuthError("The device rejected the credentials", 401)
+
+client = ISAPIClient(host, port, username, password, request_guard=guard)
+# Later, from wherever the rejection is noticed: rejected = True
+```
+
+Repeated failed logins can lock the account, so nothing is sent with the rejected password once the guard raises. The guard runs in the thread that calls the client; keep it quick, and raise an `ISAPIError` (or a subclass) so that callers handle it like an error from the device.
 
 ### Image settings
 
