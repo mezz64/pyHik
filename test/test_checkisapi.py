@@ -14,7 +14,9 @@ from urllib.parse import urlparse
 from pyhik import __main__ as pyhik_main
 from pyhik import checkisapi
 from pyhik.image import ImageSetting, ImageSettingType as T
-from pyhik.isapi import ISAPIAuthError, ISAPIClient, ISAPIConnectionError, ISAPIError, ISAPINotFoundError
+from pyhik.isapi import (
+    ISAPIAuthError, ISAPIClient, ISAPIConnectionError, ISAPIError, ISAPINotFoundError, RawResponse,
+)
 from test.test_image_write import CAPS, FakeCamera, VALUES as DOCUMENT, get_text
 
 CHANNELS = (Path(__file__).parent / "fixtures" / "image_channels_list_fixed_basic-DS-2CD2385G1.xml").read_bytes()
@@ -240,6 +242,29 @@ class TestRequests(unittest.TestCase):
         self.assertTrue(any(line.strip().startswith("FAIL  read (not permitted") for line in lines), lines)
         self.assertNotIn(("PUT", "Image/channels/1"), calls)
         self.assertEqual(lines[-1].strip(), "overall: FAILED")
+
+    def test_the_read_only_reports_run_when_asked(self):
+        with patch.object(checkisapi, "check_holidays") as holidays, \
+                patch.object(checkisapi, "check_io_proxy") as io_proxy:
+            self.run_on(SimCamera())
+            holidays.assert_not_called()
+            io_proxy.assert_not_called()
+            code, _, _ = self.run_on(SimCamera(), holidays=True, io_proxy=True)
+        self.assertEqual(code, 0)
+        holidays.assert_called_once()
+        io_proxy.assert_called_once()
+
+    def test_the_sections_are_numbered_in_the_order_they_run(self):
+        """--holidays and --io-proxy run before --bad-password, which comes last."""
+        lines = []
+        checkisapi.check_holidays(RawDevice({}), checkisapi.Report(lines.append), lines.append)
+        checkisapi.check_io_proxy(RawDevice({}), checkisapi.Report(lines.append), lines.append)
+        with patch.dict("os.environ", ENV, clear=True), \
+                patch.object(checkisapi, "ISAPIClient", return_value=MagicMock()), \
+                patch("pyhik.hikvision.HikCamera", return_value=MagicMock(get_id=None, auth_failed=True)):
+            checkisapi.check_bad_password(checkisapi.Report(lambda line: None), lines.append)
+        numbers = [int(line.split(".", 1)[0]) for line in lines if line[:1].isdigit()]
+        self.assertEqual(numbers, [6, 7, 8])
 
     def test_a_rejected_login_still_stops_the_run(self):
         with self.assertRaises(ISAPIAuthError):
@@ -1118,6 +1143,148 @@ class TestSettings(unittest.TestCase):
         self.assertIn("CAMERA_PASSWORD", str(raised.exception))
 
 
+class RawDevice:
+    """Answers request_raw from a {path: (status, body)} table; 404 otherwise."""
+
+    def __init__(self, routes):
+        self.routes = routes
+        self.requests = []
+
+    def request_raw(self, method, path, body=None, params=None):
+        self.requests.append((method, path))
+        status, content = self.routes.get(path, (404, b"<ResponseStatus><subStatusCode>notSupport"
+                                                     b"</subStatusCode></ResponseStatus>"))
+        return RawResponse(status, content)
+
+
+HNS = b'xmlns="http://www.isapi.org/ver20/XMLSchema"'
+
+
+def raw_holiday(holiday_id, name, enabled=b"false"):
+    return (b"<holiday><id>%s</id><enabled>%s</enabled><holidayName>%s</holidayName>"
+            b"<holidayMode>date</holidayMode><holidayDate><startDate>1970-01-01</startDate>"
+            b"<endDate>1970-01-01</endDate></holidayDate><holidayWeek><startWeek><monthOfYear>1"
+            b"</monthOfYear><sequence>1</sequence></startWeek></holidayWeek></holiday>"
+            % (holiday_id, enabled, name))
+
+
+class TestHolidays(unittest.TestCase):
+    LIST = (b"<HolidayList " + HNS + b">" + raw_holiday(b"1", b"Mom birthday", b"true")
+            + raw_holiday(b"2", b"Holiday2") + raw_holiday(b"3", b"") + b"</HolidayList>")
+
+    def check(self, routes):
+        device, lines = RawDevice(routes), []
+        report = checkisapi.Report(lines.append)
+        checkisapi.check_holidays(device, report, lines.append)
+        return device, report, lines
+
+    def test_each_slot_is_shown(self):
+        device, report, lines = self.check({"/ISAPI/System/Holidays": (200, self.LIST)})
+        text = "\n".join(lines)
+        self.assertIn("   id=1 enabled=true name=a name of 12 characters mode=date", lines)
+        self.assertIn("   id=2 enabled=false name='Holiday2' mode=date", lines)
+        self.assertIn("   id=3 enabled=false name=empty mode=date", lines)
+        self.assertIn("      holidayDate: startDate='1970-01-01', endDate='1970-01-01'", lines)
+        self.assertIn("      holidayWeek: startWeek/monthOfYear='1', startWeek/sequence='1'", lines)
+        self.assertNotIn("Mom", text, "a name that may be personal is not shown")
+        # Only the list: pyHik does not use a holiday's own path.
+        self.assertEqual(device.requests, [("GET", "/ISAPI/System/Holidays")])
+        self.assertEqual(report.results, [("holidays", "PASS", "3 listed")])
+
+    def test_a_device_without_holidays(self):
+        _, report, _ = self.check({})
+        self.assertEqual(report.results, [("holidays", "SKIP", "the list: HTTP 404, notSupport")])
+        _, report, _ = self.check({"/ISAPI/System/Holidays": (200, b"<html>")})
+        self.assertEqual(report.results, [("holidays", "FAIL", "the list: not XML")])
+
+    def test_a_rejected_login_stops_at_once(self):
+        with self.assertRaises(ISAPIAuthError) as raised:
+            self.check({"/ISAPI/System/Holidays": (401, b"")})
+        self.assertEqual(raised.exception.status_code, 401)
+
+    def test_a_list_that_is_not_permitted_fails_the_report(self):
+        """As in the other checks: a 403 fails the report, and the run goes on."""
+        device, lines = RawDevice({"/ISAPI/System/Holidays": (403, b"")}), []
+        report = checkisapi.Report(lines.append)
+        checkisapi._unless_not_permitted(report, "holidays", checkisapi.check_holidays, device, report,
+                                         lines.append)
+        self.assertEqual(report.results, [("holidays", "FAIL", "not permitted: ISAPIAuthError: Forbidden, status=403")])
+
+    def test_holiday_names(self):
+        for name, shown in (("", "empty"), ("Holiday12", "'Holiday12'"), ("holiday 3", "'holiday 3'"),
+                            ("7", "'7'"), ("Christmas", "a name of 9 characters")):
+            with self.subTest(name=name):
+                self.assertEqual(checkisapi._holiday_name(name), shown)
+
+
+class TestIoProxy(unittest.TestCase):
+    INPUTS = (b"<IOProxyInputPortList " + HNS + b"><IOProxyInputPort><id>201</id><inputIOPortID>1</inputIOPortID>"
+              b"<sourceInputPortDescriptor><ipAddress>192.168.1.64</ipAddress><userName>admin</userName>"
+              b"<password>cam-secret</password></sourceInputPortDescriptor></IOProxyInputPort>"
+              b"<IOProxyInputPort><id>202</id></IOProxyInputPort><IOProxyInputPort><id>301</id>"
+              b"</IOProxyInputPort></IOProxyInputPortList>")
+    OUTPUTS = (b"<IOProxyOutputPortList " + HNS + b"><IOProxyOutputPort><id>201</id>"
+               b"<password>cam-secret</password></IOProxyOutputPort></IOProxyOutputPortList>")
+    STATUS = (b"<IOPortStatusList " + HNS + b"><IOPortStatus><ioPortID>201</ioPortID><ioState>inactive</ioState>"
+              b"</IOPortStatus></IOPortStatusList>")
+
+    def check(self, routes):
+        device, lines = RawDevice(routes), []
+        report = checkisapi.Report(lines.append)
+        checkisapi.check_io_proxy(device, report, lines.append)
+        return device, report, lines
+
+    def test_ports_and_their_endpoints(self):
+        device, report, lines = self.check({
+            "/ISAPI/ContentMgmt/IOProxy/inputs": (200, self.INPUTS),
+            "/ISAPI/ContentMgmt/IOProxy/outputs": (200, self.OUTPUTS),
+            "/ISAPI/ContentMgmt/IOProxy/status": (200, self.STATUS),
+            "/ISAPI/System/IO/inputs/201/status": (200, b"<IOPortStatus><ioState>active</ioState></IOPortStatus>"),
+        })
+        text = "\n".join(lines)
+        for private in ("cam-secret", "admin", "192.168.1.64"):
+            self.assertNotIn(private, text)
+        self.assertIn("   /ISAPI/ContentMgmt/IOProxy/inputs: HTTP 200, ports 201, 202, 301", lines)
+        self.assertIn("   /ISAPI/ContentMgmt/IOProxy/status: HTTP 200, states inactive", lines)
+        self.assertIn("   /ISAPI/System/IO/inputs/201/status: HTTP 200, ioState active", lines)
+        self.assertIn("   /ISAPI/System/IO/inputs/202: HTTP 404, notSupport", lines)
+        # The first two ports of each kind, and only GETs.
+        self.assertNotIn("/ISAPI/System/IO/inputs/301", text)
+        self.assertEqual({method for method, _ in device.requests}, {"GET"})
+        self.assertIn(("GET", "/ISAPI/System/IO/outputs/201/status"), device.requests)
+        self.assertFalse(any("/trigger" in path for _, path in device.requests))
+        self.assertEqual(report.results, [("io-proxy", "PASS", "3 input(s), 1 output(s)")])
+
+    def test_no_camera_with_an_alarm_port(self):
+        device, report, _ = self.check({})
+        self.assertEqual(report.results, [("io-proxy", "SKIP", "no camera on this device has an alarm port "
+                                           "(inputs: HTTP 404, notSupport, outputs: HTTP 404, notSupport)")])
+        self.assertEqual(len(device.requests), 3)
+
+    def test_a_list_that_is_not_permitted_fails_the_report(self):
+        device, lines = RawDevice({"/ISAPI/ContentMgmt/IOProxy/inputs": (403, b"")}), []
+        report = checkisapi.Report(lines.append)
+        checkisapi._unless_not_permitted(report, "io-proxy", checkisapi.check_io_proxy, device, report,
+                                         lines.append)
+        self.assertEqual(report.results, [("io-proxy", "FAIL", "not permitted: ISAPIAuthError: Forbidden, status=403")])
+        self.assertEqual(len(device.requests), 1)
+
+    def test_a_port_endpoint_that_is_not_permitted_is_shown(self):
+        """Whether the NVR answers them is what the report is for: a 403 is that answer."""
+        _, report, lines = self.check({
+            "/ISAPI/ContentMgmt/IOProxy/inputs": (200, self.INPUTS),
+            "/ISAPI/System/IO/inputs/201": (403, b""),
+        })
+        self.assertIn("   /ISAPI/System/IO/inputs/201: HTTP 403", lines)
+        self.assertEqual(report.results[0][:2], ("io-proxy", "PASS"))
+
+    def test_a_rejected_login_stops_at_once(self):
+        device = RawDevice({"/ISAPI/ContentMgmt/IOProxy/inputs": (401, b"")})
+        with self.assertRaises(ISAPIAuthError):
+            checkisapi.check_io_proxy(device, checkisapi.Report(lambda line: None), lambda line: None)
+        self.assertEqual(len(device.requests), 1)
+
+
 class TestMain(unittest.TestCase):
     def test_asks_for_the_environment_variables(self):
         with patch.dict("os.environ", {}, clear=True):
@@ -1149,6 +1316,14 @@ class TestMain(unittest.TestCase):
                 patch("builtins.print", side_effect=lambda *a: lines.append(" ".join(map(str, a)))):
             self.assertEqual(checkisapi.main([]), 2)
         self.assertTrue(lines[-1].startswith("the device rejected the login, stopping"), lines)
+
+    def test_holidays_and_io_proxy(self):
+        for argv, expected in (([], (False, False)), (["--holidays"], (True, False)),
+                               (["--io-proxy"], (False, True)), (["--all"], (True, True))):
+            with self.subTest(argv=argv), patch.object(checkisapi, "client_from_env"), \
+                    patch.object(checkisapi, "run", return_value=0) as run:
+                checkisapi.main(argv)
+                self.assertEqual((run.call_args.kwargs["holidays"], run.call_args.kwargs["io_proxy"]), expected)
 
     def test_no_ssl_and_verify_reach_the_client_and_the_checks(self):
         with patch.object(checkisapi, "client_from_env") as client, \
