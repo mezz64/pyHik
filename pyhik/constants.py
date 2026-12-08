@@ -24,6 +24,9 @@ SNAPSHOT_TIMEOUT = 10
 RECORDING_SEARCH_TIMEOUT = 30
 DOWNLOAD_TIMEOUT = 300
 
+# Most the event stream returns at one read: whatever has arrived, up to this.
+STREAM_READ_SIZE = 65536
+
 DEFAULT_PORT = 80
 DEFAULT_RTSP_PORT = 554
 XML_ENCODING = 'UTF-8'
