@@ -2158,6 +2158,9 @@ class StreamReadingTestCase(unittest.TestCase):
                         b"application/json"),
             stream_part(b'{"eventType": "VMD", "channelID": 2}', b"application/json"),
             stream_part(bytes(rng.randrange(256) for _ in range(3000)), b"image/jpeg"),
+            # Braces in XML text: only a JSON line can end an event with one.
+            stream_part(alert.replace("Motion alarm", "{a} b}\n c}")),
+            stream_part(alert.replace("\n", "").replace("Motion alarm", "a}b")),
             b"\r\n", b"\r\n\r\n", b"--boundary\r\n", b"noise between parts\r\n",
         ] + json_parts
         for _ in range(300):
@@ -2168,6 +2171,57 @@ class StreamReadingTestCase(unittest.TestCase):
 
             whole = run_stream(make_camera(), [stream])
             self.assertEqual(run_stream(make_camera(), blocks), whole)
+
+    def test_lines_that_can_end_an_event(self):
+        for line, ends in (
+                (b"</EventNotificationAlert>", True),
+                (b"<a>1</a></EventNotificationAlert>  ", True),
+                (b"}", True),
+                (b"\t}", True),
+                (b'{"eventType": "VMD"}', True),
+                (b"<eventDescription>a}", False),
+                (b'\t"Nested": {"a": 1}', False),
+                (b"\t},", False),
+                (b"", False)):
+            with self.subTest(line):
+                self.assertEqual(hikvision._can_end_event(line), ends)
+
+    def test_a_brace_in_xml_text_does_not_split_its_line(self):
+        """A whole event on one line is not handled, as with iter_lines(),
+        wherever a read ends: a brace in its text does not end the line."""
+        one_line = stream_part(ALERT_XML.format(etype="VMD", extra="").replace(
+            "\n", "").replace("Motion alarm", "a}b"))
+        cut = one_line.index(b"}") + 1
+        self.assertEqual(run_stream(make_camera(), [one_line]), [])
+        self.assertEqual(
+            run_stream(make_camera(), [one_line[:cut], one_line[cut:]]), [])
+
+    def test_more_after_the_end_tag_on_its_line(self):
+        """Malformed: something follows the end tag on the same line.
+
+        Read in one piece, the line is handled as iter_lines() handled it. When
+        a read ends right after the end tag, the tag is handed on first, so the
+        event before it is handled. This is known and allowed: it only happens
+        on a malformed stream, and only ever handles an event that is whole.
+        """
+        alert = ALERT_XML.format(etype="VMD", extra="").replace("\n", "\r\n")
+        # The reader joins an event's lines without their line breaks.
+        handled = ET.tostring(ET.fromstring(alert.replace("\r\n", "")))
+        tag = b"</EventNotificationAlert>"
+        for name, stream, whole in (
+                # The line is taken for the start of the next event, which
+                # drops the one it ends.
+                ("next event", alert.encode()
+                 + b"<EventNotificationAlert>\r\n", []),
+                # The boundary becomes part of the XML, which fails to parse.
+                ("boundary", alert.encode() + b"--boundary\r\n",
+                 ["XML parse error in stream."])):
+            with self.subTest(name):
+                cut = stream.rindex(tag) + len(tag)
+                self.assertEqual(run_stream(make_camera(), [stream]), whole)
+                self.assertEqual(
+                    run_stream(make_camera(), [stream[:cut], stream[cut:]]),
+                    [handled])
 
     def test_lines_as_iter_lines_gave_them(self):
         stream = b"a\r\nb\n\nc\rd\r\n\r\ne"

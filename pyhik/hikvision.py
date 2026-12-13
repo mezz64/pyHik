@@ -67,8 +67,8 @@ UNTYPED_PACKET_LOG_LIMIT = 1000
 # line happens to start with '{') and is dropped.
 JSON_PART_LIMIT = 65536
 
-# How a line that completes an event ends.
-_EVENT_ENDS = (b'</EventNotificationAlert>', b'}')
+# The tag that ends an XML event.
+_EVENT_END_TAG = b'</EventNotificationAlert>'
 
 # JSON keys that can be used as XML element names as they are.
 _XML_NAME = re.compile(r'^[A-Za-z_][\w.-]*$')
@@ -122,12 +122,16 @@ def _stream_lines(response):
     data through, which delayed events on quiet devices (#134). read1() returns
     whatever has arrived instead.
 
-    Lines come without their line break, as from iter_lines(). A line that ends
-    an event (its closing tag, or a closing brace of JSON) is handed on before
-    its line break arrives: a device may send the break only with the next part.
-    The rest of such a line, if more of it comes, follows as a line of its own.
-    The reader puts an event's lines back together without separators, so it
-    sees the same text either way.
+    Lines come without their line break, as from iter_lines(). A line that can
+    end an event (see _can_end_event) is handed on before its line break
+    arrives: a device may send the break only with the next part. The rest of
+    such a line, if more of it comes, follows as a line of its own.
+
+    On a well formed stream the reader sees the same text either way, as it
+    puts an event's lines back together without separators. On a malformed one,
+    where something follows the end tag on the same line, what the reader makes
+    of that line can depend on where a read ended: the event before it may be
+    handled when iter_lines() would have dropped it.
     """
     pending = b''
     while True:
@@ -139,13 +143,26 @@ def _stream_lines(response):
         pending = b''
         if not lines[-1].endswith((b'\r', b'\n')):
             pending = lines.pop()
-            if pending.rstrip().endswith(_EVENT_ENDS):
+            if _can_end_event(pending):
                 lines.append(pending)
                 pending = b''
         for line in lines:
             yield line.rstrip(b'\r\n')
     if pending:
         yield pending
+
+
+def _can_end_event(line):
+    """Whether a line, as far as it has arrived, can be the last of an event.
+
+    An XML event ends with its end tag. A JSON event ends with a line that is
+    only a closing brace, as devices print it, or is a whole object on one
+    line. A brace at the end of any other line, such as in the text of an XML
+    element, does not count: handed on early, it would split the line in two.
+    """
+    stripped = line.strip()
+    return (stripped.endswith(_EVENT_END_TAG) or stripped == b'}'
+            or (stripped.startswith(b'{') and stripped.endswith(b'}')))
 
 
 class _StreamCredentialsRefused(Exception):
