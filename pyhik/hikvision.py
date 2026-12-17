@@ -35,6 +35,7 @@ try:
 except ImportError:
     dispatcher = None
 
+from pyhik.auth import HikAuth
 from pyhik.watchdog import Watchdog
 from pyhik.constants import (
     DEFAULT_PORT, DEFAULT_RTSP_PORT, DEFAULT_HEADERS, XML_NAMESPACE, SENSOR_MAP,
@@ -281,12 +282,15 @@ class HikCamera(object):
         # that sends them every second does not flood a debug log.
         self._logged_untyped_tags = set()
 
+        # One authentication for both sessions, so that they agree on the
+        # scheme: it starts with Basic and follows the device whenever a 401
+        # asks for another one, at startup or after a reboot (#174).
+        self._auth = HikAuth(usr, pwd)
+
         # Build requests session for main thread API calls (snapshots, etc.)
-        # Default to basic authentication. It will change to digest inside
-        # get_device_info if basic fails
         self.hik_request = requests.Session()
         self.hik_request.verify = verify_ssl
-        self.hik_request.auth = (usr, pwd)
+        self.hik_request.auth = self._auth
         self.hik_request.headers.update(DEFAULT_HEADERS)
 
         # Separate session for the alert stream daemon thread.
@@ -294,7 +298,7 @@ class HikCamera(object):
         # must not share a session with main-thread API calls.
         self.hik_request_stream = requests.Session()
         self.hik_request_stream.verify = verify_ssl
-        self.hik_request_stream.auth = (usr, pwd)
+        self.hik_request_stream.auth = self._auth
         self.hik_request_stream.headers.update(DEFAULT_HEADERS)
 
         # Define event stream processing thread
@@ -696,31 +700,19 @@ class HikCamera(object):
         """Parse deviceInfo into dictionary."""
         device_info = {}
         url = '%s/ISAPI/System/deviceInfo' % self.root_url
-        using_digest = False
         self.auth_failed = False
 
+        # The session's authentication moves from Basic to Digest by itself
+        # when the device asks for it, so a 401 here means the credentials
+        # were refused.
         try:
             response = self.hik_request.get(url, timeout=CONNECT_TIMEOUT)
-            if response.status_code == requests.codes.unauthorized:
-                _LOGGING.debug('Basic authentication failed. Using digest.')
-                self.hik_request.auth = HTTPDigestAuth(self.usr, self.pwd)
-                self.hik_request_stream.auth = HTTPDigestAuth(self.usr, self.pwd)
-                using_digest = True
-                response = self.hik_request.get(url, timeout=CONNECT_TIMEOUT)
 
             if response.status_code == requests.codes.not_found:
                 # Try alternate URL for deviceInfo
                 _LOGGING.debug('Using alternate deviceInfo URL.')
                 url = '%s/System/deviceInfo' % self.root_url
                 response = self.hik_request.get(url, timeout=CONNECT_TIMEOUT)
-                # Seems to be difference between camera and nvr, they can't seem to
-                # agree if they should 404 or 401 first
-                if not using_digest and response.status_code == requests.codes.unauthorized:
-                    _LOGGING.debug('Basic authentication failed. Using digest.')
-                    self.hik_request.auth = HTTPDigestAuth(self.usr, self.pwd)
-                    self.hik_request_stream.auth = HTTPDigestAuth(self.usr, self.pwd)
-                    using_digest = True
-                    response = self.hik_request.get(url, timeout=CONNECT_TIMEOUT)
 
         except (requests.exceptions.RequestException,
                 requests.exceptions.ConnectionError) as err:

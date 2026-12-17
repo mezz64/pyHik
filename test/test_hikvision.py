@@ -12,7 +12,7 @@ import xml.etree.ElementTree as ET
 
 from pathlib import Path
 from unittest.mock import call, MagicMock, patch, PropertyMock
-from requests.auth import HTTPDigestAuth
+from pyhik.auth import HikAuth
 from pyhik import hikvision
 from pyhik.hikvision import (
     HikCamera, get_video_channels, inject_events_into_camera
@@ -598,35 +598,25 @@ class ThreadSafetyTestCase(unittest.TestCase):
         api_session.headers.update.assert_called_once()
         stream_session.headers.update.assert_called_once()
 
+    @patch("pyhik.hikvision.HikCamera.get_motion_detection")
+    @patch("pyhik.hikvision.HikCamera.get_device_info")
+    @patch("pyhik.hikvision.HikCamera.get_event_triggers")
     @patch("pyhik.hikvision.requests.Session")
-    def test_digest_auth_updates_both_sessions(self, mock_session_cls):
-        """Test that auth negotiation falling back to digest updates both sessions."""
+    def test_both_sessions_share_one_authentication(
+        self, mock_session_cls, mock_triggers, mock_info, mock_motion
+    ):
+        """Both sessions follow the same negotiation, so that a scheme the
+        device asks for on one is used on the other too (#174)."""
+        mock_info.return_value = {"deviceName": "Test", "deviceID": "12345678901"}
+        mock_triggers.return_value = {}
         api_session = MagicMock(name="api_session")
         stream_session = MagicMock(name="stream_session")
         mock_session_cls.side_effect = [api_session, stream_session]
 
-        # First call returns 401 (basic auth failed), second call succeeds
-        device_info_xml = (
-            '<?xml version="1.0" encoding="UTF-8"?>'
-            '<DeviceInfo xmlns="http://www.hikvision.com/ver20/XMLSchema">'
-            '<deviceName>TestCam</deviceName>'
-            '<deviceID>12345678901</deviceID>'
-            '</DeviceInfo>'
-        )
-        unauthorized_resp = MagicMock(status_code=requests.codes.unauthorized)
-        ok_resp = MagicMock(status_code=requests.codes.ok, text=device_info_xml)
-        # get_device_info: 1st call → 401, 2nd call (digest) → 200
-        # get_event_triggers: → not_found twice, then triggersCap → not_found
-        # get_motion_detection: → not_found (skip)
-        not_found_resp = MagicMock(status_code=requests.codes.not_found)
-        api_session.get.side_effect = [unauthorized_resp, ok_resp, not_found_resp, not_found_resp, not_found_resp,
-                                    not_found_resp]
+        HikCamera(host="localhost", usr="admin", pwd="pass")
 
-        camera = HikCamera(host="localhost", usr="admin", pwd="pass")
-
-        # Both sessions should have been switched to digest auth
-        self.assertIsInstance(api_session.auth, HTTPDigestAuth)
-        self.assertIsInstance(stream_session.auth, HTTPDigestAuth)
+        self.assertIsInstance(api_session.auth, HikAuth)
+        self.assertIs(api_session.auth, stream_session.auth)
 
     @patch("pyhik.hikvision.HikCamera.get_motion_detection")
     @patch("pyhik.hikvision.HikCamera.get_device_info")
@@ -1751,10 +1741,9 @@ class NamespaceTestCase(unittest.TestCase):
     def test_device_info_retries_have_a_timeout(self):
         camera = make_camera()
         camera.hik_request = MagicMock()
-        unauthorized = MagicMock(status_code=requests.codes.unauthorized)
         not_found = MagicMock(status_code=requests.codes.not_found)
         camera.hik_request.get.side_effect = [
-            unauthorized, not_found, ok_response(
+            not_found, ok_response(
                 '<DeviceInfo><deviceID>12345678901</deviceID></DeviceInfo>')]
 
         camera.get_device_info()

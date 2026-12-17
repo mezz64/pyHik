@@ -1,0 +1,377 @@
+"""Tests for authentication that follows what the device asks for (#174)."""
+
+import hashlib
+import logging
+import re
+import threading
+import time
+import unittest
+import uuid
+from base64 import b64encode
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from unittest.mock import MagicMock
+
+import requests
+
+from pyhik import auth
+from pyhik.auth import AuthNegotiator, HikAuth, challenge_schemes
+from pyhik.hikvision import HikCamera
+
+USER, PASSWORD, REALM = "admin", "secret", "IP Camera(C1234)"
+
+DEVICE_INFO = (b'<DeviceInfo xmlns="http://www.isapi.org/ver20/XMLSchema">'
+               b'<deviceName>NVR</deviceName><deviceID>abc</deviceID>'
+               b'<model>DS-7608NXI-I2</model><deviceType>NVR</deviceType>'
+               b'</DeviceInfo>')
+ALERT = (b'<EventNotificationAlert version="2.0" '
+         b'xmlns="http://www.isapi.org/ver20/XMLSchema">\r\n'
+         b'<eventType>videoloss</eventType>\r\n'
+         b'<eventState>inactive</eventState>\r\n'
+         b'</EventNotificationAlert>\r\n')
+STREAM_PART = (b'--boundary\r\nContent-Type: application/xml\r\n'
+               b'Content-Length: %d\r\n\r\n' % len(ALERT)) + ALERT
+
+
+def _md5(text):
+    return hashlib.md5(text.encode()).hexdigest()
+
+
+class FakeDevice:
+    """A device on a real socket that takes the schemes in `accepts`.
+
+    Its 401s offer the schemes in `advertises`, by default the same ones.
+
+    reboot() drops every open event stream and forgets every Digest nonce, and
+    can change the schemes it takes from then on. `requests` lists what each
+    request got: (path, scheme sent, status).
+    """
+
+    def __init__(self, accepts, password=PASSWORD, advertises=None):
+        self.accepts = set(accepts)
+        self.advertises = set(advertises) if advertises is not None else None
+        self.password = password
+        self.nonces = set()
+        self.requests = []
+        self.generation = 0
+        self.stopping = False
+        device = self
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                device.handle(self)
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server.daemon_threads = True
+        self.port = self.server.server_address[1]
+        self.url = "http://127.0.0.1:%d" % self.port
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.stopping = True
+        self.server.shutdown()
+        self.server.server_close()
+
+    def reboot(self, accepts=None):
+        if accepts is not None:
+            self.accepts = set(accepts)
+            self.advertises = None
+        self.nonces.clear()
+        self.generation += 1
+
+    def scheme_of(self, handler):
+        """The scheme a request used, and whether it was accepted."""
+        header = handler.headers.get("Authorization", "")
+        if header.startswith("Basic "):
+            good = b64encode(("%s:%s" % (USER, self.password)).encode()).decode()
+            return "basic", "basic" in self.accepts and header[6:] == good
+        if header.startswith("Digest "):
+            fields = dict(re.findall(r'(\w+)="?([^",]+)"?', header[7:]))
+            if "digest" not in self.accepts or fields.get("nonce") not in self.nonces:
+                return "digest", False
+            ha1 = _md5("%s:%s:%s" % (USER, REALM, self.password))
+            ha2 = _md5("%s:%s" % (handler.command, fields["uri"]))
+            expected = _md5(":".join((ha1, fields["nonce"], fields["nc"],
+                                      fields["cnonce"], fields["qop"], ha2)))
+            return "digest", fields.get("response") == expected
+        return None, False
+
+    def handle(self, handler):
+        scheme, accepted = self.scheme_of(handler)
+        self.requests.append((handler.path, scheme, 200 if accepted else 401))
+        if not accepted:
+            challenges = []
+            offered = self.advertises if self.advertises is not None else self.accepts
+            if "digest" in offered:
+                nonce = uuid.uuid4().hex
+                self.nonces.add(nonce)
+                challenges.append('Digest qop="auth", realm="%s", nonce="%s", '
+                                  'stale="FALSE"' % (REALM, nonce))
+            if "basic" in offered:
+                challenges.append('Basic realm="%s"' % REALM)
+            body = b"<html>401</html>"
+            handler.send_response(401)
+            for challenge in challenges:
+                handler.send_header("WWW-Authenticate", challenge)
+            handler.send_header("Content-Length", str(len(body)))
+            handler.end_headers()
+            handler.wfile.write(body)
+            return
+        if handler.path.endswith("alertStream"):
+            self.stream(handler)
+            return
+        if handler.path.endswith("deviceInfo") or handler.path == "/protected":
+            body = DEVICE_INFO
+            handler.send_response(200)
+        else:
+            body = b"not found"
+            handler.send_response(404)
+        handler.send_header("Content-Length", str(len(body)))
+        handler.end_headers()
+        handler.wfile.write(body)
+
+    def stream(self, handler):
+        """An event stream that lasts until the device reboots or stops."""
+        generation = self.generation
+        handler.send_response(200)
+        handler.send_header("Content-Type", "multipart/mixed; boundary=boundary")
+        handler.send_header("Connection", "close")
+        handler.end_headers()
+        handler.close_connection = True
+        try:
+            while self.generation == generation and not self.stopping:
+                handler.wfile.write(STREAM_PART)
+                handler.wfile.flush()
+                time.sleep(0.05)
+        except OSError:
+            pass
+
+    def schemes_sent(self, path):
+        return [(scheme, status) for sent, scheme, status in self.requests
+                if sent == path]
+
+
+class ChallengeSchemesTestCase(unittest.TestCase):
+    def test_schemes_in_a_header(self):
+        for header, schemes in (
+                ('Digest qop="auth", realm="IP Camera(C1234)", nonce="abc"', {"digest"}),
+                ('Basic realm="DS-7608NXI-I2"', {"basic"}),
+                ('Digest realm="a", nonce="b", Basic realm="a"', {"digest", "basic"}),
+                ('digest realm="a"', {"digest"}),
+                # A comma inside a quoted value does not start a challenge.
+                ('Digest realm="Camera, basic one", nonce="b"', {"digest"}),
+                ('Negotiate', set()),
+                ('', set()),
+                (None, set())):
+            with self.subTest(header):
+                self.assertEqual(challenge_schemes(header), schemes)
+
+
+class AuthNegotiatorTestCase(unittest.TestCase):
+    def test_starts_with_basic(self):
+        self.assertEqual(AuthNegotiator().scheme, auth.BASIC)
+
+    def test_moves_to_the_scheme_the_device_asks_for(self):
+        negotiator = AuthNegotiator()
+        self.assertTrue(negotiator.on_unauthorized('Digest realm="a", nonce="b"'))
+        self.assertEqual(negotiator.scheme, auth.DIGEST)
+        self.assertTrue(negotiator.on_unauthorized('Basic realm="a"'))
+        self.assertEqual(negotiator.scheme, auth.BASIC)
+
+    def test_prefers_digest_when_both_are_offered(self):
+        """A device can advertise Basic and still refuse it, so a refused
+        Basic moves to Digest when the device offers both."""
+        negotiator = AuthNegotiator()
+        self.assertTrue(negotiator.on_unauthorized('Basic realm="a", Digest nonce="b"'))
+        self.assertEqual(negotiator.scheme, auth.DIGEST)
+
+    def test_a_refusal_of_the_scheme_sent_is_not_retried(self):
+        """The device asks for the scheme that was sent: the credentials were
+        refused, and sending them again would not help."""
+        for scheme, header in ((auth.BASIC, 'Basic realm="a"'),
+                               (auth.DIGEST, 'Digest realm="a", nonce="b"'),
+                               (auth.DIGEST, 'Basic realm="a", Digest nonce="b"')):
+            with self.subTest(scheme=scheme, header=header):
+                negotiator = AuthNegotiator(scheme)
+                self.assertFalse(negotiator.on_unauthorized(header))
+                self.assertEqual(negotiator.scheme, scheme)
+
+    def test_a_401_without_a_usable_challenge_changes_nothing(self):
+        for header in ("", "Negotiate", None):
+            with self.subTest(header):
+                negotiator = AuthNegotiator()
+                self.assertFalse(negotiator.on_unauthorized(header))
+                self.assertEqual(negotiator.scheme, auth.BASIC)
+
+
+class HikAuthTestCase(unittest.TestCase):
+    """HikAuth on a real requests session against a device on a socket."""
+
+    def device(self, accepts, password=PASSWORD):
+        device = FakeDevice(accepts, password)
+        self.addCleanup(device.close)
+        return device
+
+    @staticmethod
+    def session(hik_auth=None):
+        session = requests.Session()
+        session.auth = hik_auth or HikAuth(USER, PASSWORD)
+        return session
+
+    def test_a_device_that_takes_basic_gets_basic(self):
+        device = self.device({"basic", "digest"})
+        session = self.session()
+
+        for _ in range(2):
+            self.assertEqual(session.get(device.url + "/protected", timeout=5).status_code, 200)
+
+        self.assertEqual(device.schemes_sent("/protected"),
+                         [("basic", 200), ("basic", 200)])
+
+    def test_a_device_that_asks_for_digest_gets_it(self):
+        device = self.device({"digest"})
+        session = self.session()
+
+        for _ in range(2):
+            self.assertEqual(session.get(device.url + "/protected", timeout=5).status_code, 200)
+
+        # One Basic attempt, then Digest from the first challenge on.
+        self.assertEqual(device.schemes_sent("/protected"),
+                         [("basic", 401), ("digest", 200), ("digest", 200)])
+
+    def test_a_device_that_offers_both_but_refuses_basic_gets_digest(self):
+        device = FakeDevice({"digest"}, advertises={"basic", "digest"})
+        self.addCleanup(device.close)
+        session = self.session()
+
+        self.assertEqual(session.get(device.url + "/protected", timeout=5).status_code, 200)
+        self.assertEqual(device.schemes_sent("/protected"),
+                         [("basic", 401), ("digest", 200)])
+
+    def test_basic_moves_to_digest_after_a_reboot(self):
+        """#174: the device took Basic, and asks for Digest after a reboot."""
+        device = self.device({"basic"})
+        session = self.session()
+        self.assertEqual(session.get(device.url + "/protected", timeout=5).status_code, 200)
+
+        device.reboot(accepts={"digest"})
+
+        self.assertEqual(session.get(device.url + "/protected", timeout=5).status_code, 200)
+        self.assertEqual(device.schemes_sent("/protected"),
+                         [("basic", 200), ("basic", 401), ("digest", 200)])
+
+    def test_digest_survives_a_reboot(self):
+        """The device forgets its nonces; requests answers the new challenge."""
+        device = self.device({"digest"})
+        session = self.session()
+        session.get(device.url + "/protected", timeout=5)
+
+        device.reboot()
+
+        self.assertEqual(session.get(device.url + "/protected", timeout=5).status_code, 200)
+        self.assertEqual(device.schemes_sent("/protected")[-2:],
+                         [("digest", 401), ("digest", 200)])
+
+    def test_digest_moves_back_to_basic(self):
+        device = self.device({"digest"})
+        session = self.session()
+        session.get(device.url + "/protected", timeout=5)
+
+        device.reboot(accepts={"basic"})
+
+        self.assertEqual(session.get(device.url + "/protected", timeout=5).status_code, 200)
+        self.assertEqual(device.schemes_sent("/protected")[-2:],
+                         [("digest", 401), ("basic", 200)])
+
+    def test_wrong_credentials_are_not_retried_in_a_loop(self):
+        """A refusal ends after one try in each scheme, so that a wrong
+        password does not count against the account again and again (#158).
+        Later requests stay with Digest: requests sends it with the last nonce,
+        then answers the new challenge once, as it always has."""
+        device = self.device({"digest"}, password="other")
+        session = self.session()
+
+        response = session.get(device.url + "/protected", timeout=5)
+
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(device.schemes_sent("/protected"),
+                         [("basic", 401), ("digest", 401)])
+
+        session.get(device.url + "/protected", timeout=5)
+        self.assertEqual(device.schemes_sent("/protected")[2:],
+                         [("digest", 401), ("digest", 401)])
+
+    def test_sessions_that_share_it_agree_on_the_scheme(self):
+        device = self.device({"digest"})
+        shared = HikAuth(USER, PASSWORD)
+        first, second = self.session(shared), self.session(shared)
+
+        first.get(device.url + "/protected", timeout=5)
+        second.get(device.url + "/protected", timeout=5)
+
+        # The second session starts with Digest, and in the same thread it
+        # even reuses the first one's nonce.
+        self.assertEqual(device.schemes_sent("/protected"),
+                         [("basic", 401), ("digest", 200), ("digest", 200)])
+
+    def test_a_streamed_request_keeps_streaming_after_the_switch(self):
+        device = self.device({"digest"})
+        session = self.session()
+
+        with session.get(device.url + "/ISAPI/Event/notification/alertStream",
+                         stream=True, timeout=5) as response:
+            self.assertEqual(response.status_code, 200)
+            self.assertIn(b"EventNotificationAlert", response.raw.read(200))
+        device.reboot()
+
+
+class StreamAfterRebootTestCase(unittest.TestCase):
+    """#174 end to end: HikCamera's own event stream across a reboot."""
+
+    def test_the_stream_reconnects_when_the_device_asks_for_digest_after_a_reboot(self):
+        device = FakeDevice({"basic"})
+        self.addCleanup(device.close)
+        camera = HikCamera(host="http://127.0.0.1", port=device.port,
+                           usr=USER, pwd=PASSWORD)
+        camera.watchdog = MagicMock()
+        kill = threading.Event()
+        thread = threading.Thread(target=camera.alert_stream,
+                                  args=(threading.Event(), kill), daemon=True)
+
+        def stop():
+            kill.set()
+            device.reboot()
+            thread.join(10)
+        self.addCleanup(stop)
+
+        with self.assertNoLogs("pyhik.hikvision", level=logging.WARNING):
+            thread.start()
+            self.assertTrue(wait_for(lambda: camera.stream_connected))
+
+            device.reboot(accepts={"digest"})
+            # The stream drops, and the camera reconnects at once.
+            self.assertTrue(wait_for(lambda: device.schemes_sent(
+                "/ISAPI/Event/notification/alertStream")[-1:] == [("digest", 200)]))
+
+        self.assertTrue(camera.stream_connected)
+        self.assertFalse(camera.stream_auth_failed)
+        self.assertEqual(device.schemes_sent("/ISAPI/Event/notification/alertStream"),
+                         [("basic", 200), ("basic", 401), ("digest", 200)])
+
+
+def wait_for(condition, timeout=5.0):
+    """Whether `condition` becomes true within `timeout` seconds."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if condition():
+            return True
+        time.sleep(0.02)
+    return condition()
+
+
+if __name__ == "__main__":
+    unittest.main()
