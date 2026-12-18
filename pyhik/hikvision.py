@@ -25,6 +25,7 @@ except ImportError:
     import xml.etree.ElementTree as ET
 
 import threading
+import time
 import requests
 from requests.auth import HTTPDigestAuth
 
@@ -35,13 +36,13 @@ try:
 except ImportError:
     dispatcher = None
 
-from pyhik.auth import HikAuth
+from pyhik.auth import HikAuth, locked_for
 from pyhik.watchdog import Watchdog
 from pyhik.constants import (
     DEFAULT_PORT, DEFAULT_RTSP_PORT, DEFAULT_HEADERS, XML_NAMESPACE, SENSOR_MAP,
     CAM_DEVICE, NVR_DEVICE, CONNECT_TIMEOUT, READ_TIMEOUT, SNAPSHOT_TIMEOUT,
     RECORDING_SEARCH_TIMEOUT, DOWNLOAD_TIMEOUT, STREAM_AUTH_FAILURES,
-    STREAM_AUTH_RETRY_INTERVAL,
+    STREAM_AUTH_RETRY_INTERVAL, STREAM_AUTH_GRACE,
     CHANNEL_NAMES, ID_TYPES,
     VALID_NOTIFICATION_METHODS, TRIGGERS_CAP_SUFFIX, TRIGGERS_CAP_EVENTS,
     __version__)
@@ -111,6 +112,25 @@ def json_event_to_element(text):
 
 class _StreamCredentialsRefused(Exception):
     """The device answered the event stream with a 401."""
+
+    def __init__(self, message, locked=None):
+        super().__init__(message)
+        # Seconds left of a lockout the device reported, 0 if it gave none;
+        # None if it reported no lockout.
+        self.locked = locked
+
+
+# The start of a 401's body is enough to see whether it reports a lockout.
+_REFUSAL_BODY_LIMIT = 4096
+
+
+def _refusal_body(response):
+    """The start of a 401's body, which is short; b'' if it cannot be read."""
+    try:
+        body = response.raw.read(_REFUSAL_BODY_LIMIT, decode_content=True)
+    except Exception:  # pylint: disable=broad-except
+        return b''
+    return body if isinstance(body, bytes) else b''
 
 
 @dataclass
@@ -962,6 +982,8 @@ class HikCamera(object):
         json_string = ""
         fail_count = 0
         auth_failures = 0
+        # Until when refusals are not counted in auth_failures.
+        grace_until = float('-inf')
 
         url = '%s/ISAPI/Event/notification/alertStream' % self.root_url
 
@@ -982,9 +1004,12 @@ class HikCamera(object):
                                                                   READ_TIMEOUT))
 
                 if stream.status_code == requests.codes.unauthorized:
+                    body = _refusal_body(stream)
                     stream.close()
+                    _LOGGING.debug('%s refused the event stream. Its answer '
+                                   'starts with: %r', self.name, body[:300])
                     raise _StreamCredentialsRefused(
-                        'The device rejected the credentials.')
+                        'The device rejected the credentials.', locked_for(body))
                 if stream.status_code != requests.codes.ok:
                     raise ValueError('Connection unsucessful (HTTP %s).'
                                      % stream.status_code)
@@ -1074,16 +1099,43 @@ class HikCamera(object):
                 fail_count += 1
                 watchdog_reset = reset_event.is_set()
                 reset_event.clear()
-                if isinstance(err, _StreamCredentialsRefused):
-                    auth_failures += 1
-                refused = auth_failures >= STREAM_AUTH_FAILURES and isinstance(
-                    err, _StreamCredentialsRefused)
+                refusal = isinstance(err, _StreamCredentialsRefused)
+                locked = err.locked if refusal else None
+                now = time.monotonic()
+                if not refusal:
+                    # The stream dropped, or the device could not be reached,
+                    # for instance because it is rebooting. Once it is back it
+                    # can refuse logins until it has finished starting, so
+                    # refusals are not counted for a while. Not when refusals
+                    # were already counted: then the credentials were refused
+                    # before the drop, and slowing down still protects the
+                    # account (#158).
+                    if not watchdog_reset and auth_failures == 0:
+                        grace_until = now + STREAM_AUTH_GRACE
+                elif locked is None:
+                    if now < grace_until:
+                        _LOGGING.debug(
+                            '%s refused the event stream soon after it dropped. '
+                            'Not counted: the device may still be starting.',
+                            self.name)
+                    else:
+                        auth_failures += 1
+                refused = refusal and auth_failures >= STREAM_AUTH_FAILURES
                 # The flag says why the stream is down now: any other failure,
                 # such as an offline device, clears it. Set before the stream
                 # is reported down, so that the callbacks see it.
                 auth_flag_changed = refused != self.stream_auth_failed
                 self.stream_auth_failed = refused
-                if refused:
+                if locked is not None:
+                    # The device says when it lets this user try again, and
+                    # an attempt before then can only make the lock last.
+                    backoff = (min(locked, STREAM_AUTH_RETRY_INTERVAL) if locked
+                               else STREAM_AUTH_RETRY_INTERVAL)
+                    _LOGGING.warning(
+                        '%s has locked out this user after failed logins. '
+                        'Trying the event stream again in %d seconds.',
+                        self.name, backoff + 5)
+                elif refused:
                     # The device refuses the credentials. More attempts at the
                     # usual pace can lock the account, so slow down and let the
                     # consumer know. The stream is not given up: a locked

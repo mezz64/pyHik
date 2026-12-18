@@ -20,6 +20,7 @@ Licensed under the MIT license.
 import logging
 import re
 import threading
+from urllib.parse import urlparse
 
 from requests.auth import AuthBase, HTTPBasicAuth, HTTPDigestAuth
 
@@ -43,6 +44,47 @@ def challenge_schemes(www_authenticate):
     """
     unquoted = _QUOTED.sub('""', www_authenticate or '')
     return {scheme.lower() for scheme in _SCHEME.findall(unquoted)}
+
+
+# Values that are of no use in a log, and that only the device should hand out.
+_SECRET_PARAMS = re.compile(r'\b(nonce|opaque|cnonce)\s*=\s*("(?:[^"\\]|\\.)*"|[^,\s]*)',
+                            re.IGNORECASE)
+
+
+def describe_challenge(www_authenticate):
+    """A WWW-Authenticate header for a log: everything but its nonces.
+
+    What is left says which schemes the device offers, and with Digest whether
+    it calls the nonce that was sent stale, which is what it does after a
+    reboot.
+    """
+    if not www_authenticate:
+        return '<no challenge>'
+    return _SECRET_PARAMS.sub(r'\1="…"', www_authenticate)
+
+
+# Hikvision answers a login while the user is locked out after failed logins
+# with a 401 whose body is a <userCheck> document:
+#   <lockStatus>lock</lockStatus><unlockTime>1795</unlockTime>
+# where unlockTime is the seconds left until the lock ends. The tags can carry
+# a namespace prefix.
+_LOCK_STATUS = re.compile(rb'<(?:\w+:)?lockStatus>\s*(\w+)\s*<', re.IGNORECASE)
+_UNLOCK_TIME = re.compile(rb'<(?:\w+:)?unlockTime>\s*(\d+)\s*<', re.IGNORECASE)
+
+
+def locked_for(body):
+    """Seconds left of a lockout that a 401's body reports.
+
+    Returns None if the body does not report a lockout, and 0 if it reports
+    one without saying how long it lasts.
+    """
+    if not body:
+        return None
+    status = _LOCK_STATUS.search(body)
+    if status is None or status.group(1).lower() != b'lock':
+        return None
+    unlock = _UNLOCK_TIME.search(body)
+    return int(unlock.group(1)) if unlock else 0
 
 
 class AuthNegotiator:
@@ -118,6 +160,9 @@ class HikAuth(AuthBase):
         """Send the request again if the device asks for another scheme."""
         if r.status_code != 401:
             return r
+        # Digest's own retry, if there was one, is already done: its first
+        # 401 is in the history.
+        _log_refusals((*r.history, r))
         if not self.negotiator.on_unauthorized(r.headers.get('www-authenticate', '')):
             return r
         if self.negotiator.scheme == DIGEST:
@@ -125,7 +170,10 @@ class HikAuth(AuthBase):
             # HTTPDigestAuth answer the challenge in this 401: it sends the
             # request again with the right header and returns that response.
             self._digest(r.request.copy())
-            return self._digest.handle_401(r, **kwargs)
+            retried = self._digest.handle_401(r, **kwargs)
+            if retried is not r:
+                _log_refusals((retried,))
+            return retried
         # Consume the 401 so that its connection can be used again.
         r.content  # pylint: disable=pointless-statement
         r.close()
@@ -134,4 +182,22 @@ class HikAuth(AuthBase):
         retried = r.connection.send(prep, **kwargs)
         retried.history.append(r)
         retried.request = prep
+        _log_refusals((retried,))
         return retried
+
+
+def _log_refusals(answers):
+    """Log each 401 among `answers`, with what was sent and the challenge."""
+    for answer in answers:
+        if answer.status_code == 401:
+            _LOGGING.debug(
+                '%s %s got 401 after %s. Challenge: %s',
+                answer.request.method, urlparse(answer.request.url).path,
+                _scheme_sent(answer.request),
+                describe_challenge(answer.headers.get('www-authenticate')))
+
+
+def _scheme_sent(request):
+    """The scheme of the credentials a request carried, for a log."""
+    header = request.headers.get('Authorization') or ''
+    return header.split(' ', 1)[0] or 'no credentials'

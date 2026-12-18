@@ -3,6 +3,7 @@
 import hashlib
 import logging
 import re
+import socket
 import threading
 import time
 import unittest
@@ -14,7 +15,9 @@ from unittest.mock import MagicMock
 import requests
 
 from pyhik import auth
-from pyhik.auth import AuthNegotiator, HikAuth, challenge_schemes
+from pyhik.auth import (
+    AuthNegotiator, HikAuth, challenge_schemes, describe_challenge, locked_for)
+from pyhik.constants import STREAM_AUTH_RETRY_INTERVAL
 from pyhik.hikvision import HikCamera
 
 USER, PASSWORD, REALM = "admin", "secret", "IP Camera(C1234)"
@@ -42,8 +45,11 @@ class FakeDevice:
     Its 401s offer the schemes in `advertises`, by default the same ones.
 
     reboot() drops every open event stream and forgets every Digest nonce, and
-    can change the schemes it takes from then on. `requests` lists what each
-    request got: (path, scheme sent, status).
+    can change the schemes it takes from then on. It can also stay down for a
+    number of requests, closing their connections without an answer, and then
+    refuse a number of logins while it starts. `requests` lists what each
+    request got: (path, scheme sent, status), with status None when it got no
+    answer.
     """
 
     def __init__(self, accepts, password=PASSWORD, advertises=None):
@@ -53,6 +59,9 @@ class FakeDevice:
         self.nonces = set()
         self.requests = []
         self.generation = 0
+        self.down = 0
+        self.refusing = 0
+        self.refusal_body = None
         self.stopping = False
         device = self
 
@@ -76,10 +85,12 @@ class FakeDevice:
         self.server.shutdown()
         self.server.server_close()
 
-    def reboot(self, accepts=None):
+    def reboot(self, accepts=None, down=0, refusing=0):
         if accepts is not None:
             self.accepts = set(accepts)
             self.advertises = None
+        self.down = down
+        self.refusing = refusing
         self.nonces.clear()
         self.generation += 1
 
@@ -102,6 +113,15 @@ class FakeDevice:
 
     def handle(self, handler):
         scheme, accepted = self.scheme_of(handler)
+        if self.down:
+            self.down -= 1
+            self.requests.append((handler.path, scheme, None))
+            handler.close_connection = True
+            handler.connection.shutdown(socket.SHUT_RDWR)
+            return
+        if accepted and self.refusing:
+            self.refusing -= 1
+            accepted = False
         self.requests.append((handler.path, scheme, 200 if accepted else 401))
         if not accepted:
             challenges = []
@@ -113,7 +133,7 @@ class FakeDevice:
                                   'stale="FALSE"' % (REALM, nonce))
             if "basic" in offered:
                 challenges.append('Basic realm="%s"' % REALM)
-            body = b"<html>401</html>"
+            body = self.refusal_body or b"<html>401</html>"
             handler.send_response(401)
             for challenge in challenges:
                 handler.send_header("WWW-Authenticate", challenge)
@@ -169,6 +189,53 @@ class ChallengeSchemesTestCase(unittest.TestCase):
                 (None, set())):
             with self.subTest(header):
                 self.assertEqual(challenge_schemes(header), schemes)
+
+
+LOCKED = (b'<?xml version="1.0" encoding="UTF-8"?>\n'
+          b'<userCheck version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">\n'
+          b'<statusValue>401</statusValue>\n<statusString>Unauthorized</statusString>\n'
+          b'<lockStatus>lock</lockStatus>\n<unlockTime>%d</unlockTime>\n'
+          b'<retryLoginTime>0</retryLoginTime>\n</userCheck>\n')
+
+
+class LockedForTestCase(unittest.TestCase):
+    def test_bodies(self):
+        for body, seconds in (
+                (LOCKED % 1795, 1795),
+                (b"<hik:userCheck><hik:lockStatus>lock</hik:lockStatus>"
+                 b"<hik:unlockTime>60</hik:unlockTime></hik:userCheck>", 60),
+                # Locked, but for how long is not said.
+                (b"<userCheck><lockStatus>lock</lockStatus></userCheck>", 0),
+                (b"<userCheck><lockStatus>unlock</lockStatus><unlockTime>0</unlockTime>"
+                 b"<retryLoginTime>4</retryLoginTime></userCheck>", None),
+                (b"<html><h2>Access Error: 401 -- Unauthorized</h2></html>", None),
+                (b"", None),
+                (None, None)):
+            with self.subTest(body):
+                self.assertEqual(locked_for(body), seconds)
+
+
+class DescribeChallengeTestCase(unittest.TestCase):
+    def test_the_nonces_are_left_out(self):
+        described = describe_challenge(
+            'Digest qop="auth", realm="DS-2CD3132-I", nonce="4e6a5a3", '
+            'opaque="77ab", stale="TRUE", Basic realm="DS-2CD3132-I"')
+
+        self.assertNotIn("4e6a5a3", described)
+        self.assertNotIn("77ab", described)
+        self.assertEqual(
+            described,
+            'Digest qop="auth", realm="DS-2CD3132-I", nonce="…", '
+            'opaque="…", stale="TRUE", Basic realm="DS-2CD3132-I"')
+
+    def test_an_unquoted_nonce_is_left_out_too(self):
+        self.assertEqual(describe_challenge('Digest nonce=abc, stale=TRUE'),
+                         'Digest nonce="…", stale=TRUE')
+
+    def test_no_challenge(self):
+        for header in ("", None):
+            with self.subTest(header):
+                self.assertEqual(describe_challenge(header), "<no challenge>")
 
 
 class AuthNegotiatorTestCase(unittest.TestCase):
@@ -305,6 +372,23 @@ class HikAuthTestCase(unittest.TestCase):
         self.assertEqual(device.schemes_sent("/protected")[2:],
                          [("digest", 401), ("digest", 401)])
 
+    def test_a_refusal_is_logged_without_the_nonces(self):
+        """Each 401 of a refused request is logged at debug level, so that
+        a log says what the device answered."""
+        device = self.device({"digest"}, password="other")
+        session = self.session()
+
+        with self.assertLogs("pyhik.auth", level=logging.DEBUG) as logs:
+            session.get(device.url + "/protected", timeout=5)
+
+        refusals = [line for line in logs.output if "got 401" in line]
+        self.assertEqual(len(refusals), 2)
+        self.assertIn("GET /protected got 401 after Basic", refusals[0])
+        self.assertIn("GET /protected got 401 after Digest", refusals[1])
+        self.assertIn('nonce="…"', refusals[1])
+        for nonce in device.nonces:
+            self.assertNotIn(nonce, "\n".join(logs.output))
+
     def test_sessions_that_share_it_agree_on_the_scheme(self):
         device = self.device({"digest"})
         shared = HikAuth(USER, PASSWORD)
@@ -329,8 +413,77 @@ class HikAuthTestCase(unittest.TestCase):
         device.reboot()
 
 
+class FastEvent(threading.Event):
+    """A kill event whose waits are cut short, and noted."""
+
+    def __init__(self):
+        super().__init__()
+        self.waits = []
+
+    def wait(self, timeout=None):
+        if timeout is not None:
+            self.waits.append(timeout)
+            timeout = min(timeout, 0.01)
+        return super().wait(timeout)
+
+
 class StreamAfterRebootTestCase(unittest.TestCase):
     """#174 end to end: HikCamera's own event stream across a reboot."""
+
+    def start_stream(self, device, kill=None):
+        camera = HikCamera(host="http://127.0.0.1", port=device.port,
+                           usr=USER, pwd=PASSWORD)
+        camera.watchdog = MagicMock()
+        kill = kill or threading.Event()
+        thread = threading.Thread(target=camera.alert_stream,
+                                  args=(threading.Event(), kill), daemon=True)
+
+        def stop():
+            kill.set()
+            device.reboot()
+            thread.join(10)
+        self.addCleanup(stop)
+        thread.start()
+        self.assertTrue(wait_for(lambda: camera.stream_connected))
+        return camera
+
+    def test_digest_comes_back_after_a_device_refuses_logins_while_it_starts(self):
+        """The device is unreachable for a while, then refuses the right
+        credentials until it has finished starting. That is not taken for
+        refused credentials, and the stream comes back at once."""
+        device = FakeDevice({"digest"})
+        self.addCleanup(device.close)
+        kill = FastEvent()
+        path = "/ISAPI/Event/notification/alertStream"
+
+        camera = self.start_stream(device, kill)
+        connections = len(device.schemes_sent(path))
+
+        with self.assertNoLogs("pyhik.hikvision", level=logging.ERROR):
+            device.reboot(down=2, refusing=3)
+            self.assertTrue(wait_for(lambda: device.schemes_sent(path)[-1:] == [("digest", 200)]
+                                     and len(device.schemes_sent(path)) > connections))
+
+        self.assertTrue(wait_for(lambda: camera.stream_connected))
+        self.assertFalse(camera.stream_auth_failed)
+        self.assertNotIn(STREAM_AUTH_RETRY_INTERVAL, kill.waits)
+        after = device.schemes_sent(path)[connections:]
+        self.assertEqual(after[:2], [("digest", None), ("digest", None)])
+        self.assertEqual(after.count(("digest", 401)), 4)
+
+    def test_a_lockout_is_waited_out(self):
+        device = FakeDevice({"digest"})
+        self.addCleanup(device.close)
+        kill = FastEvent()
+        camera = self.start_stream(device, kill)
+
+        with self.assertLogs("pyhik.hikvision", level=logging.WARNING) as logs:
+            device.refusal_body = LOCKED % 300
+            device.reboot(refusing=1000)
+            self.assertTrue(wait_for(lambda: 300 in kill.waits))
+
+        self.assertTrue(any("locked out" in line for line in logs.output))
+        self.assertFalse(camera.stream_auth_failed)
 
     def test_the_stream_reconnects_when_the_device_asks_for_digest_after_a_reboot(self):
         device = FakeDevice({"basic"})
