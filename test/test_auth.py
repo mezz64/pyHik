@@ -10,7 +10,7 @@ import unittest
 import uuid
 from base64 import b64encode
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import requests
 
@@ -50,13 +50,23 @@ class FakeDevice:
     refuse a number of logins while it starts. `requests` lists what each
     request got: (path, scheme sent, status), with status None when it got no
     answer.
+
+    With `nonce_uses`, it takes each Digest nonce only that many times, and
+    then refuses it with a 401 that has no challenge. With `silent`, it
+    refuses any credentials with a 401 that has no challenge, and gives its
+    challenge only to a request without credentials. A DS-KV6113 door station
+    does both.
     """
 
-    def __init__(self, accepts, password=PASSWORD, advertises=None):
+    def __init__(self, accepts, password=PASSWORD, advertises=None,
+                 nonce_uses=None, silent=False):
         self.accepts = set(accepts)
         self.advertises = set(advertises) if advertises is not None else None
         self.password = password
         self.nonces = set()
+        self.nonce_uses = nonce_uses
+        self.uses = {}
+        self.silent = silent
         self.requests = []
         self.generation = 0
         self.down = 0
@@ -108,7 +118,13 @@ class FakeDevice:
             ha2 = _md5("%s:%s" % (handler.command, fields["uri"]))
             expected = _md5(":".join((ha1, fields["nonce"], fields["nc"],
                                       fields["cnonce"], fields["qop"], ha2)))
-            return "digest", fields.get("response") == expected
+            if fields.get("response") != expected:
+                return "digest", False
+            uses = self.uses.get(fields["nonce"], 0) + 1
+            self.uses[fields["nonce"]] = uses
+            if self.nonce_uses is not None and uses > self.nonce_uses:
+                return "digest", "used up"
+            return "digest", True
         return None, False
 
     def handle(self, handler):
@@ -119,10 +135,21 @@ class FakeDevice:
             handler.close_connection = True
             handler.connection.shutdown(socket.SHUT_RDWR)
             return
-        if accepted and self.refusing:
+        if accepted is True and self.refusing:
             self.refusing -= 1
             accepted = False
+        used_up = accepted == "used up"
+        accepted = accepted is True
         self.requests.append((handler.path, scheme, 200 if accepted else 401))
+        if used_up or (not accepted and self.silent and scheme is not None):
+            body = (b'<ResponseStatus><statusCode>4</statusCode>'
+                    b'<subStatusCode>badAuthorization</subStatusCode>'
+                    b'</ResponseStatus>')
+            handler.send_response(401)
+            handler.send_header("Content-Length", str(len(body)))
+            handler.end_headers()
+            handler.wfile.write(body)
+            return
         if not accepted:
             challenges = []
             offered = self.advertises if self.advertises is not None else self.accepts
@@ -411,6 +438,141 @@ class HikAuthTestCase(unittest.TestCase):
             self.assertEqual(response.status_code, 200)
             self.assertIn(b"EventNotificationAlert", response.raw.read(200))
         device.reboot()
+
+    def test_a_used_up_nonce_is_replaced(self):
+        """A device that takes each nonce twice, then refuses it with no new
+        challenge: the session asks for a new nonce instead of keeping the
+        refused one for good."""
+        device = FakeDevice({"digest"}, nonce_uses=2)
+        self.addCleanup(device.close)
+        session = self.session()
+
+        for _ in range(5):
+            self.assertEqual(session.get(device.url + "/protected", timeout=5).status_code, 200)
+
+        self.assertEqual(device.schemes_sent("/protected"), [
+            ("basic", 401), ("digest", 200), ("digest", 200),
+            ("digest", 401), (None, 401), ("digest", 200),
+            ("digest", 200),
+            ("digest", 401), (None, 401), ("digest", 200)])
+
+    def test_a_used_up_nonce_is_replaced_on_a_streamed_request(self):
+        device = FakeDevice({"digest"}, nonce_uses=1)
+        self.addCleanup(device.close)
+        session = self.session()
+        session.get(device.url + "/protected", timeout=5)
+
+        with session.get(device.url + "/ISAPI/Event/notification/alertStream",
+                         stream=True, timeout=5) as response:
+            self.assertEqual(response.status_code, 200)
+            self.assertIn(b"EventNotificationAlert", response.raw.read(200))
+        device.reboot()
+
+    def test_a_wrong_password_does_not_ask_for_new_nonces(self):
+        """A refusal without a challenge only counts as a used-up nonce when
+        the device took that nonce before. A wrong password never is."""
+        device = FakeDevice({"digest"}, password="other", nonce_uses=2)
+        self.addCleanup(device.close)
+        session = self.session()
+
+        for _ in range(2):
+            self.assertEqual(session.get(device.url + "/protected", timeout=5).status_code, 401)
+
+        self.assertNotIn((None, 401), device.schemes_sent("/protected")[1:])
+
+    def test_a_device_that_refuses_basic_silently_gets_digest(self):
+        """A 401 to Basic that offers nothing: the session asks for a Digest
+        challenge without credentials, then stays with Digest."""
+        device = FakeDevice({"digest"}, silent=True, nonce_uses=2)
+        self.addCleanup(device.close)
+        session = self.session()
+
+        for _ in range(4):
+            self.assertEqual(session.get(device.url + "/protected", timeout=5).status_code, 200)
+
+        self.assertEqual(device.schemes_sent("/protected"), [
+            ("basic", 401), (None, 401), ("digest", 200), ("digest", 200),
+            ("digest", 401), (None, 401), ("digest", 200), ("digest", 200)])
+
+    def test_a_wrong_password_on_a_silent_device_is_tried_once_per_scheme(self):
+        device = FakeDevice({"digest"}, password="other", silent=True)
+        self.addCleanup(device.close)
+        session = self.session()
+
+        self.assertEqual(session.get(device.url + "/protected", timeout=5).status_code, 401)
+        self.assertEqual(device.schemes_sent("/protected"),
+                         [("basic", 401), (None, 401), ("digest", 401)])
+
+        self.assertEqual(session.get(device.url + "/protected", timeout=5).status_code, 401)
+        self.assertEqual(device.schemes_sent("/protected")[3:], [("digest", 401)])
+
+    def test_a_used_up_nonce_is_logged(self):
+        device = FakeDevice({"digest"}, nonce_uses=1)
+        self.addCleanup(device.close)
+        session = self.session()
+        session.get(device.url + "/protected", timeout=5)
+
+        with self.assertLogs("pyhik.auth", level=logging.DEBUG) as logs:
+            session.get(device.url + "/protected", timeout=5)
+
+        self.assertTrue(any("refused a nonce it took before" in line
+                            for line in logs.output))
+        for nonce in device.nonces:
+            self.assertNotIn(nonce, "\n".join(logs.output))
+
+    def test_two_threads_can_replace_a_used_up_nonce_at_once(self):
+        """Two sessions share one HikAuth, as in HikCamera. B replaces the
+        Digest state while A's request for a new challenge is out: A still
+        answers its challenge with the state it set up itself."""
+        device = FakeDevice({"digest"}, nonce_uses=1)
+        self.addCleanup(device.close)
+        shared = HikAuth(USER, PASSWORD)
+        one_at_a_time = threading.Lock()
+        both_have_a_nonce = threading.Barrier(2, timeout=5)
+        a_is_asking, b_is_asking = threading.Event(), threading.Event()
+        second_request = threading.local()
+        results = {}
+        send = requests.adapters.HTTPAdapter.send
+
+        def ordered_send(adapter, request, **kwargs):
+            name = threading.current_thread().name
+            asking = "Authorization" not in request.headers
+            if getattr(second_request, "started", False):
+                if name == "B" and not asking:
+                    # Hold B's old nonce until A has replaced the state.
+                    a_is_asking.wait(5)
+                elif name == "B":
+                    b_is_asking.set()
+                elif asking:
+                    a_is_asking.set()
+                    response = send(adapter, request, **kwargs)
+                    # B has replaced the state too by the time it asks.
+                    results["overlapped"] = b_is_asking.wait(5)
+                    return response
+            return send(adapter, request, **kwargs)
+
+        def work():
+            name = threading.current_thread().name
+            try:
+                with requests.Session() as session:
+                    session.auth = shared
+                    with one_at_a_time:
+                        first = session.get(device.url + "/protected", timeout=5)
+                    both_have_a_nonce.wait()
+                    second_request.started = True
+                    second = session.get(device.url + "/protected", timeout=5)
+                results[name] = [first.status_code, second.status_code]
+            except Exception as err:  # pylint: disable=broad-except
+                results[name] = err
+
+        threads = [threading.Thread(target=work, name=name, daemon=True) for name in "AB"]
+        with patch.object(requests.adapters.HTTPAdapter, "send", ordered_send):
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(15)
+
+        self.assertEqual(results, {"overlapped": True, "A": [200, 200], "B": [200, 200]})
 
 
 class FastEvent(threading.Event):
