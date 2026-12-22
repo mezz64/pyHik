@@ -485,6 +485,34 @@ class TriggersCapFallbackTestCase(unittest.TestCase):
 
     @patch("pyhik.hikvision.requests.Session")
     @patch("pyhik.hikvision.HikCamera.get_device_info")
+    def test_nvr_with_one_channel_keeps_type_and_urls(self, mock_info, mock_session):
+        triggers = """<EventNotification><EventTriggerList><EventTrigger>
+            <eventType>VMD</eventType>
+            <videoInputChannelID>1</videoInputChannelID>
+            <EventTriggerNotificationList><EventTriggerNotification>
+                <notificationMethod>center</notificationMethod>
+            </EventTriggerNotification></EventTriggerNotificationList>
+        </EventTrigger></EventTriggerList></EventNotification>"""
+        for info_type, device_type, stream in (
+                ("NVR", "NVR", 101), ("DVR", "NVR", 101), ("IPCamera", "CAM", 1)):
+            with self.subTest(deviceType=info_type):
+                mock_info.return_value = {
+                    "deviceName": "Test", "deviceID": "12345678901",
+                    "deviceType": info_type}
+                camera = self._camera(mock_session, {
+                    "/ISAPI/Event/triggers": (200, triggers),
+                    "/ISAPI/System/Video/inputs/channels/1/motionDetection": (404, ""),
+                })
+                camera.usr, camera.pwd = "u", "p"
+                camera.initialize()
+                self.assertEqual(camera.event_states["Motion"][0][1], 1)
+                self.assertEqual(camera.device_type, device_type)
+                self.assertEqual(
+                    camera.get_stream_url(channel=1),
+                    "rtsp://u:p@localhost:554/Streaming/Channels/%d" % stream)
+
+    @patch("pyhik.hikvision.requests.Session")
+    @patch("pyhik.hikvision.HikCamera.get_device_info")
     def test_no_fallback_without_5xx(self, mock_info, mock_session):
         mock_info.return_value = {"deviceName": "Test", "deviceID": "12345678901"}
         for status in (401, 403, 404):
