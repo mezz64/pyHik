@@ -697,7 +697,52 @@ class ThreadSafetyTestCase(unittest.TestCase):
         camera.root_url = "http://localhost:80"
         camera.name = "Test"
         camera.hik_request = MagicMock(name="api_session")
+        camera._snapshot_locks = {}
+        camera._snapshot_locks_guard = threading.Lock()
         return camera
+
+    def _concurrent_snapshots(self, camera, channels):
+        """Take one snapshot per channel at once: the most sent together."""
+        lock = threading.Lock()
+        sent = []
+        most = []
+        release = threading.Event()
+
+        def get(url, timeout):
+            with lock:
+                sent.append(url)
+                most.append(len(sent))
+            release.wait(5)
+            with lock:
+                sent.remove(url)
+            return MagicMock(status_code=requests.codes.ok, content=b"image")
+
+        camera.hik_request.get.side_effect = get
+        threads = [
+            threading.Thread(target=camera.get_snapshot, args=(channel,))
+            for channel in channels
+        ]
+        for thread in threads:
+            thread.start()
+        # Long enough for every thread to send its request, unless it waits.
+        time.sleep(0.2)
+        release.set()
+        for thread in threads:
+            thread.join(5)
+        return max(most), camera.hik_request.get.call_count
+
+    def test_snapshots_of_one_channel_are_sent_one_at_a_time(self):
+        """Test a second picture request waits for the first one's answer.
+
+        The device refuses one that comes while it answers another, with a 503.
+        """
+        self.assertEqual(
+            self._concurrent_snapshots(self.nvr_camera(), [1, 1]), (1, 2))
+
+    def test_snapshots_of_different_channels_are_sent_together(self):
+        """Test an NVR's channels do not wait for each other's pictures."""
+        self.assertEqual(
+            self._concurrent_snapshots(self.nvr_camera(), [1, 2]), (2, 2))
 
     def test_nvr_snapshot_falls_back_to_streaming_proxy(self):
         """Test that NVR snapshots fall back to the streaming proxy endpoint."""

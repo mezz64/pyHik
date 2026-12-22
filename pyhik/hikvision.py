@@ -289,6 +289,12 @@ class HikCamera(object):
         self.hik_request.auth = (usr, pwd)
         self.hik_request.headers.update(DEFAULT_HEADERS)
 
+        # One picture request at a time per channel: the device refuses a
+        # second one while it answers the first, with a 503. Callers on
+        # several threads, such as two cameras of one channel, wait instead.
+        self._snapshot_locks = {}
+        self._snapshot_locks_guard = threading.Lock()
+
         # Separate session for the alert stream daemon thread.
         # requests.Session is NOT thread-safe, so the stream thread
         # must not share a session with main-thread API calls.
@@ -497,6 +503,14 @@ class HikCamera(object):
         else:
             stream_channel = 1
 
+        with self._snapshot_locks_guard:
+            lock = self._snapshot_locks.setdefault(
+                stream_channel, threading.Lock())
+        with lock:
+            return self._get_snapshot(stream_channel)
+
+    def _get_snapshot(self, stream_channel):
+        """Fetch a snapshot, with no other request on its channel."""
         url = '%s/ISAPI/Streaming/channels/%d/picture' % (
             self.root_url, stream_channel)
 
