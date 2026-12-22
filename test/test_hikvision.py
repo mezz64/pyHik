@@ -1594,6 +1594,19 @@ class MotionDetectionUnsupportedTestCase(unittest.TestCase):
 
         self.assertIsNone(camera.current_motion_detection_state)
 
+    def test_switching_it_is_an_error_not_a_crash(self):
+        camera = self._camera_answering(
+            '<SomeOtherDocument '
+            'xmlns="http://www.hikvision.com/ver20/XMLSchema"/>')
+
+        for switch in (camera.enable_motion_detection,
+                       camera.disable_motion_detection):
+            with self.subTest(switch=switch.__name__):
+                with self.assertLogs("pyhik.hikvision", "ERROR"):
+                    switch()
+                camera.hik_request.put.assert_not_called()
+                self.assertIsNone(camera.current_motion_detection_state)
+
     def test_response_that_is_not_xml(self):
         with self.assertNoLogs("pyhik.hikvision", level=logging.ERROR):
             camera = self._camera_answering("not xml at all")

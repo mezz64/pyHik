@@ -416,6 +416,12 @@ class HikCamera(object):
         url = ('%s/ISAPI/System/Video/inputs/'
                'channels/1/motionDetection') % self.root_url
 
+        if self._motion_detection_xml is None:
+            # Never read: the device does not support it or was unreachable.
+            _LOGGING.error('Unable to set motion detection: the device did '
+                           'not report its motion detection settings.')
+            return
+
         enabled = self._motion_detection_xml.find(self.element_query('enabled'))
         if enabled is None:
             _LOGGING.error("Couldn't find 'enabled' in the xml")
