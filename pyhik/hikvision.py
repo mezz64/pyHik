@@ -876,7 +876,9 @@ class HikCamera(object):
 
         if nvrflag:
             self.device_type = NVR_DEVICE
-        else:
+        elif self.device_type is None:
+            # deviceInfo may already have said this is a recorder. One with
+            # events only on channel 1 looks like a camera here.
             self.device_type = CAM_DEVICE
         _LOGGING.debug('Processed %s as %s Device.',
                        self.cam_id, self.device_type)
