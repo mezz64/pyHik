@@ -697,6 +697,8 @@ class ThreadSafetyTestCase(unittest.TestCase):
         camera.root_url = "http://localhost:80"
         camera.name = "Test"
         camera.hik_request = MagicMock(name="api_session")
+        camera._snapshots = {}
+        camera._snapshots_lock = threading.Lock()
         return camera
 
     def test_nvr_snapshot_falls_back_to_streaming_proxy(self):
@@ -803,6 +805,145 @@ def make_camera(triggers=None):
         mock_session.return_value.get.return_value = MagicMock(
             status_code=requests.codes.not_found)
         return HikCamera(host="localhost")
+
+
+class SharedSnapshotTestCase(unittest.TestCase):
+    """A snapshot asked for while its channel's picture is taken shares it.
+
+    The device holds each picture request until the test lets it answer, so the
+    tests decide which calls come while a request is under way, with no sleeps.
+    """
+
+    def setUp(self):
+        self.camera = ThreadSafetyTestCase.nvr_camera()
+        self.camera.hik_request.get.side_effect = self._get
+        self.sent = []
+        self._sent = threading.Semaphore(0)
+        self._joined = threading.Semaphore(0)
+        self.answer = threading.Event()
+        # Each picture is its URL, so a picture shows which request it is from.
+        self.respond = lambda url: MagicMock(
+            status_code=requests.codes.ok, content=url.encode())
+
+        wait = hikvision._SharedRequest.wait
+
+        def joined(request):
+            self._joined.release()
+            return wait(request)
+
+        patcher = patch.object(hikvision._SharedRequest, "wait", joined)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        # Never leave a thread waiting for an answer.
+        self.addCleanup(self.answer.set)
+
+    def _get(self, url, timeout):
+        self.sent.append(url)
+        self._sent.release()
+        self.answer.wait(5)
+        return self.respond(url)
+
+    def _call(self, channel):
+        """Call get_snapshot(channel) in a thread of its own."""
+        outcome = {}
+
+        def run():
+            try:
+                outcome["picture"] = self.camera.get_snapshot(channel)
+            except Exception as err:  # pylint: disable=broad-except
+                outcome["error"] = err
+
+        thread = threading.Thread(target=run, daemon=True)
+        thread.start()
+        return thread, outcome
+
+    def _wait_sent(self, count):
+        """Wait until `count` more requests are under way."""
+        for _ in range(count):
+            self.assertTrue(self._sent.acquire(timeout=5))
+
+    def _wait_joined(self, count):
+        """Wait until `count` more calls wait for a request under way."""
+        for _ in range(count):
+            self.assertTrue(self._joined.acquire(timeout=5))
+
+    @staticmethod
+    def _outcomes(*calls):
+        outcomes = []
+        for thread, outcome in calls:
+            thread.join(5)
+            assert not thread.is_alive()
+            outcomes.append(outcome)
+        return outcomes
+
+    def test_calls_during_a_request_share_its_picture(self):
+        first = self._call(1)
+        self._wait_sent(1)
+        others = [self._call(1) for _ in range(3)]
+        self._wait_joined(3)
+        self.answer.set()
+
+        picture = b"http://localhost:80/ISAPI/Streaming/channels/101/picture"
+        self.assertEqual(self._outcomes(first, *others),
+                         [{"picture": picture}] * 4)
+        self.assertEqual(len(self.sent), 1)
+
+    def test_channels_of_an_nvr_do_not_wait_for_each_other(self):
+        one = self._call(1)
+        self._wait_sent(1)
+        two = self._call(2)
+        # Sent while the first one is still under way.
+        self._wait_sent(1)
+        self.answer.set()
+
+        self.assertEqual(self._outcomes(one, two), [
+            {"picture": b"http://localhost:80/ISAPI/Streaming/channels/101/picture"},
+            {"picture": b"http://localhost:80/ISAPI/Streaming/channels/201/picture"},
+        ])
+
+    def test_a_call_after_the_answer_sends_a_new_request(self):
+        self.answer.set()
+
+        self.camera.get_snapshot(1)
+        self.camera.get_snapshot(1)
+
+        self.assertEqual(len(self.sent), 2)
+
+    def test_a_failed_request_fails_for_its_waiters_too(self):
+        """A 503, and the proxy fallback it leads to on an NVR, are sent once
+        for every call that waits, not once per call."""
+        self.respond = lambda url: MagicMock(
+            status_code=requests.codes.service_unavailable)
+        first = self._call(1)
+        self._wait_sent(1)
+        other = self._call(1)
+        self._wait_joined(1)
+        self.answer.set()
+
+        self.assertEqual(self._outcomes(first, other), [{"picture": None}] * 2)
+        self.assertEqual(self.sent, [
+            "http://localhost:80/ISAPI/Streaming/channels/101/picture",
+            "http://localhost:80/ISAPI/ContentMgmt/StreamingProxy/channels/101/picture",
+        ])
+
+    def test_an_error_goes_to_every_waiter_and_is_not_kept(self):
+        error = RuntimeError("unexpected")
+
+        def respond(url):
+            raise error
+
+        self.respond = respond
+        first = self._call(1)
+        self._wait_sent(1)
+        other = self._call(1)
+        self._wait_joined(1)
+        self.answer.set()
+
+        self.assertEqual(self._outcomes(first, other), [{"error": error}] * 2)
+
+        self.respond = lambda url: MagicMock(
+            status_code=requests.codes.ok, content=b"picture")
+        self.assertEqual(self.camera.get_snapshot(1), b"picture")
 
 
 class UnsupportedSensorTypeTestCase(unittest.TestCase):
