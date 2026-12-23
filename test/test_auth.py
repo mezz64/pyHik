@@ -294,6 +294,16 @@ class AuthNegotiatorTestCase(unittest.TestCase):
                 self.assertFalse(negotiator.on_unauthorized(header))
                 self.assertEqual(negotiator.scheme, scheme)
 
+    def test_a_refusal_of_a_scheme_already_left_is_retried(self):
+        """Another thread's 401 moved to Digest while this Basic request was
+        out: the device asks for the scheme now in use, not the one sent."""
+        negotiator = AuthNegotiator(auth.DIGEST)
+        self.assertTrue(negotiator.on_unauthorized('Digest realm="a", nonce="b"',
+                                                   sent=auth.BASIC))
+        self.assertEqual(negotiator.scheme, auth.DIGEST)
+        self.assertFalse(negotiator.on_unauthorized('Digest realm="a", nonce="b"',
+                                                    sent=auth.DIGEST))
+
     def test_a_401_without_a_usable_challenge_changes_nothing(self):
         for header in ("", "Negotiate", None):
             with self.subTest(header):
@@ -573,6 +583,64 @@ class HikAuthTestCase(unittest.TestCase):
                 thread.join(15)
 
         self.assertEqual(results, {"overlapped": True, "A": [200, 200], "B": [200, 200]})
+
+    @staticmethod
+    def _first_requests_that_cross(device):
+        """Two sessions share one HikAuth, as in HikCamera. B's first request
+        goes out with Basic, and is answered only after A's first request has
+        moved the shared negotiator to Digest."""
+        shared = HikAuth(USER, PASSWORD)
+        b_is_out, a_is_done = threading.Event(), threading.Event()
+        results = {}
+        send = requests.adapters.HTTPAdapter.send
+
+        def ordered_send(adapter, request, **kwargs):
+            if threading.current_thread().name == "B" and not b_is_out.is_set():
+                b_is_out.set()
+                a_is_done.wait(5)
+            return send(adapter, request, **kwargs)
+
+        def work():
+            name = threading.current_thread().name
+            try:
+                with requests.Session() as session:
+                    session.auth = shared
+                    results[name] = session.get(device.url + "/protected",
+                                                timeout=5).status_code
+            except Exception as err:  # pylint: disable=broad-except
+                results[name] = err
+            finally:
+                if name == "A":
+                    a_is_done.set()
+
+        b = threading.Thread(target=work, name="B", daemon=True)
+        a = threading.Thread(target=work, name="A", daemon=True)
+        with patch.object(requests.adapters.HTTPAdapter, "send", ordered_send):
+            b.start()
+            b_is_out.wait(5)
+            a.start()
+            a.join(10)
+            b.join(10)
+        return results
+
+    def test_a_basic_request_refused_after_the_move_to_digest_is_retried(self):
+        """B's 401 asks for Digest, the scheme A already moved to. B sends
+        Digest too, instead of returning the 401 with the right password."""
+        device = self.device({"digest"})
+
+        self.assertEqual(self._first_requests_that_cross(device), {"A": 200, "B": 200})
+        self.assertEqual(device.schemes_sent("/protected"), [
+            ("basic", 401), ("digest", 200),
+            ("basic", 401), ("digest", 200)])
+
+    def test_a_basic_request_refused_silently_after_the_move_is_retried(self):
+        device = FakeDevice({"digest"}, silent=True)
+        self.addCleanup(device.close)
+
+        self.assertEqual(self._first_requests_that_cross(device), {"A": 200, "B": 200})
+        self.assertEqual(device.schemes_sent("/protected"), [
+            ("basic", 401), (None, 401), ("digest", 200),
+            ("basic", 401), (None, 401), ("digest", 200)])
 
 
 class FastEvent(threading.Event):

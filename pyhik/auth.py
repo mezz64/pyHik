@@ -107,14 +107,18 @@ class AuthNegotiator:
         """The scheme to send with the next request."""
         return self._scheme
 
-    def on_unauthorized(self, www_authenticate):
+    def on_unauthorized(self, www_authenticate, sent=None):
         """Take note of a 401, and say whether to send the request again.
 
-        Returns True if the scheme changed, and the next attempt uses the new
-        one. Returns False if Digest was refused, or Basic was refused by a
-        device that offers nothing else, or the 401 offers nothing pyhik can
-        use: then the credentials were refused, and sending them again would
-        not help.
+        `sent` is the scheme the refused request carried, if it carried
+        credentials. It can differ from `scheme` when another thread's 401
+        changed the scheme while this request was out.
+
+        Returns True if the scheme the device asks for is not the one sent:
+        the next attempt uses it. Returns False if Digest was refused, or
+        Basic was refused by a device that offers nothing else, or the 401
+        offers nothing pyhik can use: then the credentials were refused, and
+        sending them again would not help.
         """
         offered = challenge_schemes(www_authenticate)
         if DIGEST in offered:
@@ -124,12 +128,13 @@ class AuthNegotiator:
         else:
             return False
         with self._lock:
-            if scheme == self._scheme:
-                return False
-            _LOGGING.debug('The device asks for %s authentication instead of %s.',
-                           scheme.capitalize(), self._scheme.capitalize())
-            self._scheme = scheme
-            return True
+            if sent is None:
+                sent = self._scheme
+            if scheme != self._scheme:
+                _LOGGING.debug('The device asks for %s authentication instead of %s.',
+                               scheme.capitalize(), self._scheme.capitalize())
+                self._scheme = scheme
+            return scheme != sent
 
 
 class HikAuth(AuthBase):
@@ -171,10 +176,12 @@ class HikAuth(AuthBase):
         if self._nonce_used_up(r):
             return self._new_challenge(
                 r, 'the device refused a nonce it took before', **kwargs)
-        if self._basic_refused_silently(r) and self.negotiator.on_unauthorized('Digest'):
+        if (self._basic_refused_silently(r)
+                and self.negotiator.on_unauthorized('Digest', sent=BASIC)):
             return self._new_challenge(
                 r, 'the device refused Basic and offered nothing else', **kwargs)
-        if not self.negotiator.on_unauthorized(r.headers.get('www-authenticate', '')):
+        if not self.negotiator.on_unauthorized(r.headers.get('www-authenticate', ''),
+                                               sent=_negotiated_scheme(r.request)):
             return r
         if self.negotiator.scheme == DIGEST:
             # Set up this thread's Digest state for the request, then let
@@ -232,10 +239,10 @@ class HikAuth(AuthBase):
         The DS-KV6113-WPE1(C) door station refuses Basic with a 401 that has
         no WWW-Authenticate header. It gives its Digest challenge only to a
         request that has no credentials. Digest is the only other scheme, so
-        the session moves to it, once, as it would on a challenge.
+        the session moves to it, once, as it would on a challenge. Also when
+        another thread's refusal moved it there while this request was out.
         """
         return (not r.headers.get('www-authenticate')
-                and self.negotiator.scheme == BASIC
                 and _scheme_sent(r.request) == 'Basic')
 
     def _new_challenge(self, r, why, **kwargs):
@@ -285,6 +292,15 @@ def _scheme_sent(request):
     """The scheme of the credentials a request carried, for a log."""
     header = request.headers.get('Authorization') or ''
     return header.split(' ', 1)[0] or 'no credentials'
+
+
+def _negotiated_scheme(request):
+    """BASIC or DIGEST, as the request carried, or None if it carried neither.
+
+    A Digest session with no nonce yet sends no credentials at all.
+    """
+    scheme = _scheme_sent(request).lower()
+    return scheme if scheme in (BASIC, DIGEST) else None
 
 
 def _nonce_sent(request):
