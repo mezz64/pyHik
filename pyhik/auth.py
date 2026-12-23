@@ -34,6 +34,7 @@ DIGEST = 'digest'
 # hold commas and anything else.
 _QUOTED = re.compile(r'"(?:[^"\\]|\\.)*"')
 _SCHEME = re.compile(r'(?:^|,)\s*(basic|digest)(?=\s|,|$)', re.IGNORECASE)
+_NONCE = re.compile(r'(?:^|[\s,])nonce="([^"]*)"')
 
 
 def challenge_schemes(www_authenticate):
@@ -147,6 +148,9 @@ class HikAuth(AuthBase):
         self.negotiator = negotiator if negotiator is not None else AuthNegotiator()
         self._basic = HTTPBasicAuth(username, password)
         self._digest = HTTPDigestAuth(username, password)
+        # Per thread, like HTTPDigestAuth's own state: the last nonce the
+        # device accepted.
+        self._accepted = threading.local()
 
     def __call__(self, r):
         if self.negotiator.scheme == DIGEST:
@@ -159,20 +163,31 @@ class HikAuth(AuthBase):
     def _handle_401(self, r, **kwargs):
         """Send the request again if the device asks for another scheme."""
         if r.status_code != 401:
+            self._remember(r)
             return r
         # Digest's own retry, if there was one, is already done: its first
         # 401 is in the history.
         _log_refusals((*r.history, r))
+        if self._nonce_used_up(r):
+            return self._new_challenge(
+                r, 'the device refused a nonce it took before', **kwargs)
+        if self._basic_refused_silently(r) and self.negotiator.on_unauthorized('Digest'):
+            return self._new_challenge(
+                r, 'the device refused Basic and offered nothing else', **kwargs)
         if not self.negotiator.on_unauthorized(r.headers.get('www-authenticate', '')):
             return r
         if self.negotiator.scheme == DIGEST:
             # Set up this thread's Digest state for the request, then let
             # HTTPDigestAuth answer the challenge in this 401: it sends the
             # request again with the right header and returns that response.
-            self._digest(r.request.copy())
-            retried = self._digest.handle_401(r, **kwargs)
+            # Keep the instance: another thread can replace self._digest, and
+            # the state set up here belongs to this one.
+            digest = self._digest
+            digest(r.request.copy())
+            retried = digest.handle_401(r, **kwargs)
             if retried is not r:
                 _log_refusals((retried,))
+                self._remember(retried)
             return retried
         # Consume the 401 so that its connection can be used again.
         r.content  # pylint: disable=pointless-statement
@@ -183,6 +198,75 @@ class HikAuth(AuthBase):
         retried.history.append(r)
         retried.request = prep
         _log_refusals((retried,))
+        return retried
+
+    def _remember(self, r):
+        """Note the nonce of a request that the device took."""
+        if r.ok and _scheme_sent(r.request) == 'Digest':
+            self._accepted.nonce = _nonce_sent(r.request)
+
+    def _nonce_used_up(self, r):
+        """Whether a 401 refused a nonce the device took before, and gave no
+        new challenge.
+
+        Some devices stop taking a Digest nonce after a few requests, and then
+        refuse it with a 401 that has no WWW-Authenticate header, where they
+        should call it stale and send a new one. A DS-KV6113-WPE1(C) door
+        station (V3.7.0) refused its nonce at the third or fourth request, with
+        badAuthorization. HTTPDigestAuth only answers a 401 that has a
+        challenge, and keeps the old nonce, so every later request is refused
+        until the session is made again.
+
+        A wrong password is never taken, so its refusals never match here.
+        """
+        if r.headers.get('www-authenticate'):
+            return False
+        if self.negotiator.scheme != DIGEST or _scheme_sent(r.request) != 'Digest':
+            return False
+        accepted = getattr(self._accepted, 'nonce', None)
+        return accepted is not None and _nonce_sent(r.request) == accepted
+
+    def _basic_refused_silently(self, r):
+        """Whether a 401 refused Basic and offered no scheme at all.
+
+        The DS-KV6113-WPE1(C) door station refuses Basic with a 401 that has
+        no WWW-Authenticate header. It gives its Digest challenge only to a
+        request that has no credentials. Digest is the only other scheme, so
+        the session moves to it, once, as it would on a challenge.
+        """
+        return (not r.headers.get('www-authenticate')
+                and self.negotiator.scheme == BASIC
+                and _scheme_sent(r.request) == 'Basic')
+
+    def _new_challenge(self, r, why, **kwargs):
+        """Ask for a Digest challenge with a request that has no credentials,
+        and send the request again with its answer. Once: the answer is
+        returned as it is."""
+        self._accepted.nonce = None
+        _LOGGING.debug('%s %s: %s, without a challenge. Asking for a new one.',
+                       r.request.method, urlparse(r.request.url).path, why)
+        # Consume the 401 so that its connection can be used again.
+        r.content  # pylint: disable=pointless-statement
+        r.close()
+        # A new HTTPDigestAuth forgets the used-up nonce, in every thread: a
+        # device that ends one nonce early ends the others the same way, and
+        # each thread gets a new one on its next 401. Another thread can
+        # replace it again while this request is out, so keep the instance.
+        digest = self._digest = HTTPDigestAuth(self._digest.username, self._digest.password)
+        prep = r.request.copy()
+        del prep.headers['Authorization']
+        # Sets up this thread's Digest state. With no challenge yet it adds
+        # no header, so the request asks the device for one.
+        digest(prep)
+        challenged = r.connection.send(prep, **kwargs)
+        challenged.history.append(r)
+        challenged.request = prep
+        if challenged.status_code != 401:
+            return challenged
+        retried = digest.handle_401(challenged, **kwargs)
+        if retried is not challenged:
+            _log_refusals((retried,))
+            self._remember(retried)
         return retried
 
 
@@ -201,3 +285,10 @@ def _scheme_sent(request):
     """The scheme of the credentials a request carried, for a log."""
     header = request.headers.get('Authorization') or ''
     return header.split(' ', 1)[0] or 'no credentials'
+
+
+def _nonce_sent(request):
+    """The Digest nonce a request carried, or None."""
+    header = request.headers.get('Authorization') or ''
+    found = _NONCE.search(header)
+    return found.group(1) if found else None
