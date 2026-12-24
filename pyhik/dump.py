@@ -652,7 +652,7 @@ def dump(
     log("Look through the files, zip the folder, and attach it to an issue at "
         "https://github.com/mezz64/pyHik/issues/new/choose: pick \"Share a device's files\" if the "
         "device works (its files can then go into pyhik's tests), or \"Camera\" or \"NVR\" to report "
-        "a problem. CONTRIBUTING.md shows how to add the files to test/fixtures/ yourself.")
+        "a problem. CONTRIBUTING.md shows how to add the folder to test/fixtures/devices/ yourself.")
     if stopped:
         return EXIT_FAILED
     return EXIT_PARTIAL if problems else EXIT_OK

@@ -2075,7 +2075,7 @@ class DeviceIdTestCase(unittest.TestCase):
 # A door station's JSON alert stream (#148), with its malformed multipart
 # framing kept: stray part headers and boundaries run together.
 JSON_STREAM = (Path(__file__).parent / "fixtures"
-               / "alert_stream_json-VDM10.txt").read_bytes()
+               / "devices" / "VDM10-VM-POE-2.0-V3.7.1" / "alert_stream_json-VDM10.txt").read_bytes()
 
 
 def stream_once(camera, lines):

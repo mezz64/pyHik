@@ -20,8 +20,8 @@ from pyhik.isapi import (
 )
 
 FIXTURES = Path(__file__).parent / "fixtures"
-CAPS = (FIXTURES / "image_capabilities_fixed_basic-DS-2CD2385G1.xml").read_bytes()
-VALUES = (FIXTURES / "image_values_fixed_basic-DS-2CD2385G1.xml").read_bytes()
+CAPS = (FIXTURES / "devices" / "DS-2CD2385G1-firmware-unknown" / "image_capabilities_fixed_basic-DS-2CD2385G1.xml").read_bytes()
+VALUES = (FIXTURES / "devices" / "DS-2CD2385G1-firmware-unknown" / "image_values_fixed_basic-DS-2CD2385G1.xml").read_bytes()
 
 
 def by_path(settings):

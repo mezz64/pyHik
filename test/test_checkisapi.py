@@ -19,7 +19,7 @@ from pyhik.isapi import (
 )
 from test.test_image_write import CAPS, FakeCamera, VALUES as DOCUMENT, get_text
 
-CHANNELS = (Path(__file__).parent / "fixtures" / "image_channels_list_fixed_basic-DS-2CD2385G1.xml").read_bytes()
+CHANNELS = (Path(__file__).parent / "fixtures" / "devices" / "DS-2CD2385G1-firmware-unknown" / "image_channels_list_fixed_basic-DS-2CD2385G1.xml").read_bytes()
 DEVICE_INFO = (
     b'<DeviceInfo version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">'
     b"<model>DS-2CD2385G1-I</model><deviceType>IPCamera</deviceType>"

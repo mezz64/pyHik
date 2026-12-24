@@ -44,24 +44,31 @@ camera on each channel.
 
 ## Add the files yourself
 
-Add the files to `test/fixtures/` in a pull request, with the names `python -m pyhik dump`
-gives them:
+Put the folder `python -m pyhik dump` wrote in `test/fixtures/devices/`, renamed to
+`<model>-<firmware>` (for example `DS-2CD2385G1-I-V5.6.3`), and open a pull request. Keep
+the files in it as the dump saved them, names included:
 
 | File | What it is |
 |---|---|
+| `device-<model>.txt` | the model, type and firmware (and an NVR's cameras), which endpoint each file came from and which ones the device refused: keep it, so that it stays known where the files come from |
 | `image_channels_list-<model>.xml` | the channel list |
 | `image_capabilities-<model>-ch<N>.xml` | what each image setting accepts |
 | `image_values-<model>-ch<N>.xml` | the current image settings |
-| `alert_stream-<model>.txt` | an XML event stream, as recorded |
-| `alert_stream_json-<model>.txt` | a JSON event stream, as recorded |
-| `device-<model>.txt` | the model, type and firmware (and an NVR's cameras): keep it with the others, so that it stays known where they come from |
+| `event_triggers-<model>.xml`, `event_triggers_cap-<model>.xml`, `video_channels-<model>.xml`, `motion_detection-<model>.xml` | with `--with-events`: what the event side of pyhik reads when it starts |
+| `alert_stream-<model>.txt` | with `--stream`: an XML event stream, as recorded |
+| `alert_stream_json-<model>.txt` | with `--stream`: a JSON event stream, as recorded |
 
-For an NVR, you can put the camera's model after the NVR's in the name, for example
-`image_capabilities-DS-7608NXI-K2-DS-2CD2385G1-I-ch1.xml` and the same for its values file.
+Every device is checked the same way, so adding its folder is enough:
 
-`test/test_fixtures.py` checks every model and every stream it finds there the same way:
-the image documents parse, every value fits its setting and can be written on its own, and
-pyhik's stream reader gets events out of every recorded stream. Adding the files is enough.
+- `test/test_fixtures.py`: the image documents parse, every value fits its setting and can
+  be written on its own, and pyhik's stream reader gets every event out of a recorded
+  stream. No file may hold anything the dump takes out: addresses, user names, passwords,
+  serial numbers or names (`pyhik.dump.redact()` replaces them with `REDACTED`).
+- `test/test_fixture_replay.py`, for a dump made with `--with-events`: `HikCamera` starts
+  with the device's files standing in for the device. Its type (camera or NVR) must be the
+  one the dump found, and every event in a recorded stream must reach one of the sensors it
+  made.
+
 Run the tests before you open the pull request:
 
 ```bash
