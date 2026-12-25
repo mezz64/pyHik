@@ -1,0 +1,30 @@
+{
+  "device": {
+    "type": "CAM",
+    "model": "DS-2CD3132-I",
+    "firmware": "V5.2.5",
+    "build": "build 141201",
+    "motion_detection": true,
+    "channels": [
+      1
+    ]
+  },
+  "sensors": [
+    "Disk Error on channel 1",
+    "Disk Full on channel 1",
+    "Line Crossing on channel 1",
+    "Motion on channel 1",
+    "Tamper Detection on channel 1",
+    "Video Mismatch on channel 1"
+  ],
+  "streams": {
+    "alert_stream-DS-2CD3132-I.txt": {
+      "events": 398,
+      "outcomes": {
+        "keep-alive on channel 1": 398
+      },
+      "changes": [],
+      "final": {}
+    }
+  }
+}
