@@ -1,0 +1,13 @@
+model: DS-2CD2232-I5
+deviceType: IPCamera
+firmwareVersion: V5.3.0
+firmwareReleasedDate: build 150513
+endpoints: camera
+channels: 1
+pyhik: 0.5.2
+captured: 2026-12-25T14:24:27-05:00
+event_triggers-DS-2CD2232-I5.xml: /ISAPI/Event/triggers
+event_triggers_cap-DS-2CD2232-I5.xml: /ISAPI/Event/triggersCap
+video_channels-DS-2CD2232-I5.xml: /ISAPI/System/Video/inputs/channels
+motion_detection-DS-2CD2232-I5.xml: /ISAPI/System/Video/inputs/channels/1/motionDetection
+alert_stream-DS-2CD2232-I5.txt: /ISAPI/Event/notification/alertStream, 120 s, 396 event(s), 0 picture(s) left out, the last part left out as the recording ended in it
