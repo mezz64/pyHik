@@ -73,7 +73,7 @@ class TestParseImageChannels(unittest.TestCase):
         # The list document of a real camera also carries older, differently
         # named copies of the settings (e.g. WDRExt, WhiteBlance); only the
         # channel entries are read from it.
-        xml = (Path(__file__).parent / "fixtures" / "image_channels_list_fixed_basic-DS-2CD2385G1.xml").read_bytes()
+        xml = (Path(__file__).parent / "fixtures" / "devices" / "DS-2CD2385G1-firmware-unknown" / "image_channels_list_fixed_basic-DS-2CD2385G1.xml").read_bytes()
         self.assertEqual(parse_image_channels(xml), [ImageChannelInfo(1, True, 1)])
 
     def test_single_channel_document(self):
@@ -240,7 +240,7 @@ class TestProxyReadWrite(unittest.TestCase):
 
 
 def _caps():
-    return (Path(__file__).parent / "fixtures" / "image_capabilities_fixed_basic-DS-2CD2385G1.xml").read_bytes()
+    return (Path(__file__).parent / "fixtures" / "devices" / "DS-2CD2385G1-firmware-unknown" / "image_capabilities_fixed_basic-DS-2CD2385G1.xml").read_bytes()
 
 
 if __name__ == "__main__":

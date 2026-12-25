@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<VideoInputChannelList version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<VideoInputChannel version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<id>1</id>
+<inputPort>1</inputPort>
+<name>REDACTED</name>
+<videoFormat>NTSC</videoFormat>
+</VideoInputChannel>
+</VideoInputChannelList>

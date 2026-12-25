@@ -29,8 +29,8 @@ from pyhik.isapi import ISAPIClient, ISAPIConnectionError, RawResponse
 from test.test_hikvision import make_camera, stream_once
 
 FIXTURES = Path(__file__).parent / "fixtures"
-CAPS = (FIXTURES / "image_capabilities_fixed_basic-DS-2CD2385G1.xml").read_bytes()
-VALUES = (FIXTURES / "image_values_fixed_basic-DS-2CD2385G1.xml").read_bytes()
+CAPS = (FIXTURES / "devices" / "DS-2CD2385G1-firmware-unknown" / "image_capabilities_fixed_basic-DS-2CD2385G1.xml").read_bytes()
+VALUES = (FIXTURES / "devices" / "DS-2CD2385G1-firmware-unknown" / "image_values_fixed_basic-DS-2CD2385G1.xml").read_bytes()
 NS = b'xmlns="http://www.hikvision.com/ver20/XMLSchema"'
 
 
@@ -643,7 +643,14 @@ class TestStream(DumpTestCase):
         self.assertTrue(stream.closed)
 
 
-JSON_STREAM = (FIXTURES / "alert_stream_json-VDM10.txt").read_bytes()
+# The door station's stream (#157's fixture) as the device sent it: the fixture is
+# redacted, as every fixture is, so its address and name are put back here for the
+# dump to take out again.
+JSON_STREAM = (
+    (FIXTURES / "devices" / "VDM10-VM-POE-2.0-V3.7.1" / "alert_stream_json-VDM10.txt").read_bytes()
+    .replace(b'"ipAddress":\t"REDACTED"', b'"ipAddress":\t"192.168.1.100"')
+    .replace(b'"deviceName":\t"REDACTED"', b'"deviceName":\t"Door"')
+)
 
 
 def events_read_by_pyhik(stream):

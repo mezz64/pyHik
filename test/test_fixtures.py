@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
-"""Checks that every camera model in test/fixtures goes through.
+"""Checks that every device in test/fixtures/devices goes through.
 
-Every ``image_capabilities*.xml`` file in ``test/fixtures`` is a model; its
-values are the file of the same name with ``image_values`` instead (for
-example ``image_capabilities-DS-2CD2385G1-I-ch1.xml`` and
-``image_values-DS-2CD2385G1-I-ch1.xml``, as ``python -m pyhik dump`` saves
-them). Every ``alert_stream*.txt`` file is a recorded event stream
-(``alert_stream_json-<model>.txt`` for JSON), read through pyhik's own stream
-reader. Adding such files is enough for a new model to be checked; tests that
-expect the values of one particular camera live in the other test files.
+Each device has a folder of its own in ``test/fixtures/devices``, named
+``<model>-<firmware>``, that holds the files ``python -m pyhik dump`` saved,
+unchanged, with their ``device-<model>.txt``. Every ``image_capabilities*.xml``
+file in a folder is a model; its values are the file of the same name with
+``image_values`` instead (for example ``image_capabilities-DS-2CD2385G1-I-ch1.xml``
+and ``image_values-DS-2CD2385G1-I-ch1.xml``). Every ``alert_stream*.txt`` file
+is a recorded event stream (``alert_stream_json-<model>.txt`` for JSON), read
+through pyhik's own stream reader. No fixture may hold anything the dump takes
+out (addresses, user names, serial numbers, names). Adding a folder is enough
+for a new device to be checked; ``test_fixture_replay.py`` also sets up
+``HikCamera`` from it. Tests that expect the values of one particular camera
+live in the other test files.
 """
 
 from pathlib import Path
@@ -19,7 +23,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 import xml.etree.ElementTree as ET
 
-from pyhik.dump import clean_stream, complete_parts
+from pyhik.dump import clean_stream, complete_parts, redact
 from pyhik.image import (
     ImageSettingType,
     apply_image_changes,
@@ -28,6 +32,24 @@ from pyhik.image import (
 )
 
 FIXTURES = Path(__file__).parent / "fixtures"
+DEVICES = FIXTURES / "devices"
+
+# Names python -m pyhik dump gives its files: they belong in a device's folder.
+DUMP_NAMES = ("device-*", "image_*", "alert_stream*", "event_triggers*",
+              "video_channels*", "motion_detection*")
+
+# Identifying fields that device-<model>.txt never holds.
+IDENTIFYING = ("serialNumber", "macAddress", "deviceName", "deviceID", "ipAddress")
+
+
+def device_folders() -> List[Path]:
+    """Every device's folder in test/fixtures/devices."""
+    return sorted(path for path in DEVICES.iterdir() if path.is_dir())
+
+
+def fixture_name(path: Path) -> str:
+    """A fixture's path from test/fixtures/devices, as failures name it."""
+    return path.relative_to(DEVICES).as_posix()
 
 # Written to every value by the write check; the "&" also checks escaping.
 PROBE = "pyhik&probe"
@@ -36,11 +58,14 @@ PROBE = "pyhik&probe"
 def models() -> List[Tuple[str, str, Optional[str]]]:
     """Return (name, capabilities, values or None) for every model in the fixtures."""
     found = []
-    for capabilities in sorted(FIXTURES.glob("image_capabilities*.xml")):
+    for capabilities in sorted(DEVICES.rglob("image_capabilities*.xml")):
         values = capabilities.with_name(
             capabilities.name.replace("image_capabilities", "image_values", 1)
         )
-        name = capabilities.stem.replace("image_capabilities", "", 1).lstrip("_-")
+        name = "%s/%s" % (
+            capabilities.parent.name,
+            capabilities.stem.replace("image_capabilities", "", 1).lstrip("_-"),
+        )
         found.append((
             name,
             capabilities.read_text(encoding="utf-8"),
@@ -70,7 +95,7 @@ class TestFixtureModels(unittest.TestCase):
     """The same checks for every model; each failure names the model and path."""
 
     def test_fixtures_are_found(self):
-        self.assertTrue(MODELS, "no image_capabilities*.xml in %s" % FIXTURES)
+        self.assertTrue(MODELS, "no image_capabilities*.xml in %s" % DEVICES)
 
     def test_every_model_has_its_values(self):
         for name, _, values in MODELS:
@@ -156,7 +181,7 @@ class TestFixtureModels(unittest.TestCase):
 
 def streams() -> List[Tuple[str, bytes]]:
     """Return (file name, content) for every recorded event stream in the fixtures."""
-    return [(path.name, path.read_bytes()) for path in sorted(FIXTURES.glob("alert_stream*.txt"))]
+    return [(fixture_name(path), path.read_bytes()) for path in sorted(DEVICES.rglob("alert_stream*.txt"))]
 
 
 STREAMS = streams()
@@ -174,15 +199,17 @@ class _StopOnReconnect(threading.Event):
         return True
 
 
-def read_stream(stream: bytes) -> Tuple[Any, List[ET.Element], bool]:
+def read_stream(stream: bytes, camera: Any = None) -> Tuple[Any, List[ET.Element], bool]:
     """Run HikCamera's stream reader over a recorded stream, as over a live one.
 
+    The camera is one with a motion sensor on channel 1 unless one is given.
     Returns the camera, the events it handled, and whether it tried to reconnect,
     which it does when something in the stream makes it fail.
     """
     from test.test_hikvision import make_camera
 
-    camera = make_camera()
+    if camera is None:
+        camera = make_camera()
     kill_event = _StopOnReconnect()
 
     def iter_lines():
@@ -201,7 +228,7 @@ class TestFixtureStreams(unittest.TestCase):
     """Every recorded event stream gives all its events; each failure names the file."""
 
     def test_streams_are_found(self):
-        self.assertTrue(STREAMS, "no alert_stream*.txt in %s" % FIXTURES)
+        self.assertTrue(STREAMS, "no alert_stream*.txt in %s" % DEVICES)
 
     def test_every_stream_gives_all_its_events(self):
         for name, stream in STREAMS:
@@ -222,7 +249,7 @@ class TestFixtureStreams(unittest.TestCase):
         for name, stream in STREAMS:
             with self.subTest(stream=name):
                 _, _, _, is_json = clean_stream(stream)
-                self.assertEqual(name.startswith("alert_stream_json"), is_json,
+                self.assertEqual(Path(name).name.startswith("alert_stream_json"), is_json,
                                  "pyhik dump names a JSON stream alert_stream_json-<model>.txt, "
                                  "and an XML one alert_stream-<model>.txt")
 
@@ -231,6 +258,70 @@ class TestFixtureStreams(unittest.TestCase):
             with self.subTest(stream=name):
                 # A picture would not be text; python -m pyhik dump leaves them out.
                 stream.decode("utf-8")
+
+
+class TestFixtureLayout(unittest.TestCase):
+    """Every device has its folder, and every folder says where its files come from."""
+
+    def test_device_folders_are_found(self):
+        self.assertTrue(device_folders(), "no device folder in %s" % DEVICES)
+
+    def test_dump_files_are_in_a_device_folder(self):
+        """A file left in test/fixtures itself would not be checked as a device's."""
+        for pattern in DUMP_NAMES:
+            for path in sorted(FIXTURES.glob(pattern)):
+                with self.subTest(file=path.name):
+                    self.fail("put %s in a folder of test/fixtures/devices, with the other "
+                              "files of its device" % path.name)
+
+    def test_every_folder_has_its_summary(self):
+        for folder in device_folders():
+            with self.subTest(device=folder.name):
+                self.assertEqual(
+                    len(list(folder.glob("device-*.txt"))), 1,
+                    "each device's folder keeps the device-<model>.txt that python -m "
+                    "pyhik dump wrote with its files, so that it stays known where they come from",
+                )
+
+    def test_summaries_leave_out_identifying_fields(self):
+        for summary in sorted(DEVICES.rglob("device-*.txt")):
+            for line in summary.read_text(encoding="utf-8").splitlines():
+                key = line.partition(":")[0].strip()
+                with self.subTest(summary=fixture_name(summary), field=key):
+                    self.assertNotIn(key, IDENTIFYING)
+
+
+class TestFixturePrivacy(unittest.TestCase):
+    """Nothing in the fixtures identifies a device, a place or a person."""
+
+    def test_nothing_the_dump_takes_out(self):
+        """python -m pyhik dump replaces addresses, user names, passwords, serial
+        numbers and names with REDACTED: no fixture may still hold one, whether
+        the dump made it or it was added by hand."""
+        for path in sorted(FIXTURES.rglob("*")):
+            if not path.is_file():
+                continue
+            text = path.read_bytes().decode("utf-8", "surrogateescape")
+            redacted = redact(text)
+            if redacted == text:
+                continue
+            found = [line.strip() for line, clean in zip(text.splitlines(), redacted.splitlines())
+                     if line != clean]
+            with self.subTest(file=path.relative_to(FIXTURES).as_posix()):
+                self.fail("holds what python -m pyhik dump takes out (pyhik.dump.redact() "
+                          "replaces it with REDACTED): %s" % "; ".join(found[:5]))
+
+    def test_the_check_finds_what_it_is_for(self):
+        for private in ("<serialNumber>DS-2CD2385G1-I20200101AAWRD12345678</serialNumber>",
+                        "<password>secret</password>", '"ipAddress": "192.168.1.64"',
+                        "rtsp://192.168.1.64/Streaming", "<mac>aa:bb:cc:dd:ee:ff</mac>",
+                        "<channelName>Front door</channelName>"):
+            with self.subTest(private):
+                self.assertNotEqual(redact(private), private)
+        for public in ("<firmwareVersion>V5.7.12</firmwareVersion>", "<id>101</id>",
+                       "<ipAddress>REDACTED</ipAddress>", '"serialNo":\t90001'):
+            with self.subTest(public):
+                self.assertEqual(redact(public), public)
 
 
 class TestFixtureStreamChecks(unittest.TestCase):
@@ -259,7 +350,7 @@ class TestFixtureStreamChecks(unittest.TestCase):
 
     def test_a_recording_that_ends_in_an_event_is_saved_whole(self):
         """pyhik dump --stream stops wherever the data is: it saves only whole parts."""
-        vdm10 = (FIXTURES / "alert_stream_json-VDM10.txt").read_bytes()
+        vdm10 = (DEVICES / "VDM10-VM-POE-2.0-V3.7.1" / "alert_stream_json-VDM10.txt").read_bytes()
         for name, recorded, whole in (("XML", self.XML * 3 + self.XML[:-30], 3),
                                       ("JSON", vdm10[:-40], 20)):
             with self.subTest(name):
