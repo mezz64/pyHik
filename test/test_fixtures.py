@@ -10,9 +10,11 @@ and ``image_values-DS-2CD2385G1-I-ch1.xml``). Every ``alert_stream*.txt`` file
 is a recorded event stream (``alert_stream_json-<model>.txt`` for JSON), read
 through pyhik's own stream reader. No fixture may hold anything the dump takes
 out (addresses, user names, serial numbers, names). Adding a folder is enough
-for a new device to be checked; ``test_fixture_replay.py`` also sets up
-``HikCamera`` from it. Tests that expect the values of one particular camera
-live in the other test files.
+for a new device to be checked; for a dump made with ``--with-events``,
+``test_fixture_replay.py`` also sets up ``HikCamera`` from it and
+``test_fixture_expected.py`` compares what it made with the folder's
+``expected.json``. Tests that expect the values of one particular camera live
+in the other test files.
 """
 
 from pathlib import Path

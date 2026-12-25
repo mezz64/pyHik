@@ -170,6 +170,30 @@ def sensors(camera: HikCamera) -> List[str]:
                   for event, entries in (camera.event_states or {}).items() for entry in entries)
 
 
+def dump_made_up_camera(folder: Path, routes=None, stream: bytes = b"") -> Device:
+    """Run python -m pyhik dump --with-events (and --stream when there is one) on
+    test_dump.py's made-up camera, a DS-2CD2385G1-I with motion detection on
+    channel 1, into folder."""
+    if routes is None:
+        routes = camera_routes()
+        routes.update({
+            "/ISAPI/Event/triggers": (200, TRIGGER_LIST),
+            "/ISAPI/Event/triggersCap": (200, b"<EventTriggersCap " + NS + b"/>"),
+            "/ISAPI/System/Video/inputs/channels": (404, NOT_SUPPORTED),
+            "/ISAPI/ContentMgmt/InputProxy/channels": (200, INPUT_PROXY),
+            MOTION_DETECTION: (200, MOTION),
+        })
+    dump(FakeClient(routes), folder, log=lambda message: None, with_events=True,
+         stream_seconds=60 if stream else None,
+         open_stream=lambda endpoint, timeout: FakeStream(chunks=[stream]))
+    return Device(folder)
+
+
+def made_up_stream(*events: bytes) -> bytes:
+    """An XML event stream, each event over several lines as devices send it."""
+    return multipart(*((b"application/xml", event.replace(b"><", b">\r\n<")) for event in events))
+
+
 DEVICES_WITH_EVENTS = [device for device in map(Device, device_folders()) if device.has_event_documents]
 
 
@@ -241,23 +265,10 @@ class TestFixtureReplayChecks(unittest.TestCase):
         self._tmp.cleanup()
 
     def dumped(self, routes=None, stream=b""):
-        if routes is None:
-            routes = camera_routes()
-            routes.update({
-                "/ISAPI/Event/triggers": (200, TRIGGER_LIST),
-                "/ISAPI/Event/triggersCap": (200, b"<EventTriggersCap " + NS + b"/>"),
-                "/ISAPI/System/Video/inputs/channels": (404, NOT_SUPPORTED),
-                "/ISAPI/ContentMgmt/InputProxy/channels": (200, INPUT_PROXY),
-                "/ISAPI/System/Video/inputs/channels/1/motionDetection": (200, MOTION),
-            })
-        dump(FakeClient(routes), self.folder, log=lambda message: None, with_events=True,
-             stream_seconds=60 if stream else None,
-             open_stream=lambda endpoint, timeout: FakeStream(chunks=[stream]))
-        return Device(self.folder)
+        return dump_made_up_camera(self.folder, routes, stream)
 
     def stream(self, *events):
-        # Over several lines, as devices send an event.
-        return multipart(*((b"application/xml", event.replace(b"><", b">\r\n<")) for event in events))
+        return made_up_stream(*events)
 
     def test_a_dumped_camera_is_set_up_from_its_files(self):
         device = self.dumped()

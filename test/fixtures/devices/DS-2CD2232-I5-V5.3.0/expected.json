@@ -1,0 +1,37 @@
+{
+  "device": {
+    "type": "CAM",
+    "model": "DS-2CD2232-I5",
+    "firmware": "V5.3.0",
+    "build": "build 150513",
+    "motion_detection": true,
+    "channels": [
+      1
+    ]
+  },
+  "sensors": [
+    "Disk Error on channel 1",
+    "Disk Full on channel 1",
+    "Line Crossing on channel 1",
+    "Motion on channel 1",
+    "Video Mismatch on channel 1"
+  ],
+  "streams": {
+    "alert_stream-DS-2CD2232-I5.txt": {
+      "events": 396,
+      "outcomes": {
+        "Motion on channel 1": 396
+      },
+      "changes": [
+        "Motion on channel 1: active"
+      ],
+      "final": {
+        "Motion on channel 1": {
+          "active": true,
+          "count": 396,
+          "target": null
+        }
+      }
+    }
+  }
+}

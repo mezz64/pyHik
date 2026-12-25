@@ -58,7 +58,7 @@ the files in it as the dump saved them, names included:
 | `alert_stream-<model>.txt` | with `--stream`: an XML event stream, as recorded |
 | `alert_stream_json-<model>.txt` | with `--stream`: a JSON event stream, as recorded |
 
-Every device is checked the same way, so adding its folder is enough:
+Every device is checked the same way:
 
 - `test/test_fixtures.py`: the image documents parse, every value fits its setting and can
   be written on its own, and pyhik's stream reader gets every event out of a recorded
@@ -68,6 +68,17 @@ Every device is checked the same way, so adding its folder is enough:
   with the device's files standing in for the device. Its type (camera or NVR) must be the
   one the dump found, and every event in a recorded stream must reach one of the sensors it
   made.
+- `test/test_fixture_expected.py`, for the same dumps: what `HikCamera` made of the device
+  must be what the folder's `expected.json` says. That is the device's type, model, firmware
+  and channels, its sensors, and for each recorded stream what each event did, the state
+  changes it published and the state each sensor was left in.
+
+A folder dumped with `--with-events` needs its `expected.json`. Write it, look through it (are
+those the sensors the device should have?), and commit it with the folder:
+
+```bash
+python -m test.test_fixture_expected --write test/fixtures/devices/<folder>
+```
 
 Run the tests before you open the pull request:
 
@@ -82,5 +93,9 @@ python -m unittest discover -s test -v
 - To try image settings code on a real camera or NVR, use `python -m pyhik checkisapi`
   ([TESTING.md](TESTING.md)).
 - Say in the pull request which devices and firmware you tried it on.
+- If `test_fixture_expected.py` fails, your change does something else with a real device's
+  files: the failure shows what. If that is what the change is for, write the files again
+  with `python -m test.test_fixture_expected --write` and commit them with the change, so
+  that the review shows what it does to each device. If it is not, it is a regression.
 
 Contributions are under the project's MIT license.
