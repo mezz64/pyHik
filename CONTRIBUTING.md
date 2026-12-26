@@ -73,7 +73,7 @@ Every device is checked the same way:
   changes it published and the state each sensor was left in.
 
 A folder dumped with `--with-events` needs its `expected.json`. Write it, look through it (are
-those the sensors the device should have?), and commit it with the folder:
+those the sensors the device should have? does an `unknown: <type>` event need one?), and commit it with the folder:
 
 ```bash
 python -m test.test_fixture_expected --write test/fixtures/devices/<folder>

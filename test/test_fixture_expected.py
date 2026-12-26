@@ -21,7 +21,12 @@ the review shows what it does to real devices::
 
 The clock stands still while a device is replayed. HikCamera clears a sensor
 that has had no event for five seconds; with the stream played in a moment, a
-slow test run could otherwise clear one where a fast one does not.
+slow test run could otherwise clear one where a fast one does not. So that
+clearing is never replayed: a sensor whose recording ends while it is active is
+left active here. ``test_hikvision.py`` covers it.
+
+An event of a type pyhik does not know counts as ``unknown: <type>``; one it
+knows but skips on purpose (``duration``) as ``ignored: <type>``.
 """
 
 from collections import Counter
@@ -31,6 +36,7 @@ from types import SimpleNamespace
 from typing import Any, Dict, Iterator, List, Optional, Sequence
 import argparse
 import datetime
+import io
 import json
 import sys
 import tempfile
@@ -103,7 +109,9 @@ def play_stream(camera: HikCamera, stream: bytes) -> Dict[str, Any]:
         current.clear()
         process_stream(tree, raw)
         if "looked_up" not in current:
-            outcomes["ignored: %s" % (camera.element_text(tree, "eventType") or "no event type")] += 1
+            etype = camera.element_text(tree, "eventType")
+            known = etype is None or etype.lower() in SENSOR_MAP
+            outcomes["%s: %s" % ("ignored" if known else "unknown", etype or "no event type")] += 1
             return
         event, channel, found = current["looked_up"]
         if found is not None:
@@ -238,6 +246,7 @@ class TestFixtureExpectedChecks(unittest.TestCase):
         on_channel_2 = alert().replace(b"<channelID>1</channelID>", b"<channelID>2</channelID>")
         return dump_made_up_camera(self.folder, stream=made_up_stream(
             alert(), alert(), alert(b"videoloss", b"inactive"), alert(b"storageDetection"),
+            alert(b"duration"),
             on_channel_2, alert(b"VMD", b"inactive"),
         ))
 
@@ -247,12 +256,13 @@ class TestFixtureExpectedChecks(unittest.TestCase):
                        "build": "build 200101", "motion_detection": True, "channels": [1]},
             "sensors": ["Motion on channel 1"],
             "streams": {"alert_stream-DS-2CD2385G1-I.txt": {
-                "events": 6,
+                "events": 7,
                 "outcomes": {
                     "Motion on channel 1": 3,
-                    "ignored: storageDetection": 1,
+                    "ignored: duration": 1,
                     "keep-alive on channel 1": 1,
                     "no sensor: Motion on channel 2": 1,
+                    "unknown: storageDetection": 1,
                 },
                 # Only a change of state is published: the second active event is not.
                 "changes": ["Motion on channel 1: active", "Motion on channel 1: inactive"],
@@ -280,6 +290,16 @@ class TestFixtureExpectedChecks(unittest.TestCase):
         self.assertEqual(json.loads(written), results(device))
         self.assertTrue(written.endswith("}\n"))
 
+    def test_a_folder_that_does_not_exist_is_an_error(self):
+        """Nothing is written then, not even for the folders that exist."""
+        self.made_up()
+        with patch("sys.stderr", new_callable=io.StringIO) as stderr:
+            with self.assertRaises(SystemExit) as stopped:
+                main(["--write", str(self.folder), str(self.folder) + "-typo"])
+        self.assertEqual(stopped.exception.code, 2)
+        self.assertIn("no such folder: %s-typo" % self.folder.as_posix(), stderr.getvalue())
+        self.assertFalse((self.folder / EXPECTED).exists())
+
     def test_a_change_in_pyhik_shows_in_the_results(self):
         device = self.made_up()
         write_expected(device)
@@ -302,6 +322,9 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     if args.write is None:
         unittest.main(argv=[sys.argv[0]] + rest)
         return
+    missing = [folder for folder in args.write if not Path(folder).is_dir()]
+    if missing:
+        parser.error("no such folder: %s" % ", ".join(missing))
     devices = [Device(Path(folder)) for folder in args.write] or DEVICES_WITH_EVENTS
     for device in devices:
         if not device.has_event_documents:
