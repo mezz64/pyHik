@@ -1,7 +1,7 @@
 """
 pyhik.dump
 ~~~~~~~~~~
-Save a device's image setting documents exactly as it sends them.
+Save a device's image setting documents as it sends them.
 
 Run ``python -m pyhik dump`` (or ``python -m pyhik.dump``). The device and the
 login come from the same environment variables as ``python -m pyhik checkisapi``
@@ -18,17 +18,17 @@ event stream for 60 seconds (or the number of seconds given), XML or JSON, as
 it arrives. Only read requests are sent; nothing on the device is changed. A
 document that cannot be read, or that gets no answer (a camera that is offline
 on one channel of an NVR), is listed under "not read" and the others are still
-saved; a rejected login (401) stops at once, as more attempts could lock the
+saved; an endpoint refused before another one was tried is listed under "refused"; a rejected login (401) stops at once, as more attempts could lock the
 account.
 
 The files are what pyhik parses, so they are useful to report a problem with a
 model or to add it to the test fixtures. A ``device-<model>.txt`` summary lists the
 model, device type and firmware, and for an NVR the model and firmware of the
 camera on each channel; the serial number, MAC address, device name and device
-ID are left out. The image documents are saved byte for byte and
-hold settings only. In the event documents and the event stream, addresses,
+ID are left out. In every document and in the event stream, addresses,
 user names, passwords, channel names and card or employee numbers are replaced
-with ``REDACTED``, in XML and in JSON, and pictures attached to events are left
+with ``REDACTED``, in XML and in JSON; the rest of an image document is saved
+byte for byte. In the event stream, pictures attached to events are left
 out, up to the stream's next boundary line (their part stays, empty). Look
 through the files before sharing them.
 
@@ -94,8 +94,8 @@ EVENT_DOCUMENTS: Tuple[Tuple[str, Tuple[str, ...], bool], ...] = (
 STREAM_ENDPOINTS = ("/ISAPI/Event/notification/alertStream", "/Event/notification/alertStream")
 DEFAULT_STREAM_SECONDS = 60
 
-# Elements (XML) and keys (JSON) whose value is replaced in the event documents
-# and the stream.
+# Elements (XML) and keys (JSON) whose value is replaced in the documents and the
+# stream.
 REDACTED_ELEMENTS = (
     "ipAddress", "ipv6Address", "ipV6Address", "macAddress", "hostName",
     "userName", "password", "serialNumber", "deviceID", "deviceName", "channelName",
@@ -206,6 +206,11 @@ def redact(text: str) -> str:
     text = _REDACT_JSON.sub(lambda m: '%s"REDACTED"' % m.group(1), text)
     text = _IPV4.sub("REDACTED", text)
     return _MAC.sub("REDACTED", text)
+
+
+def redact_bytes(content: bytes) -> bytes:
+    """:func:`redact` for a document as it came: every other byte is kept."""
+    return redact(content.decode("utf-8", "surrogateescape")).encode("utf-8", "surrogateescape")
 
 
 def stream_boundary(content_type: str) -> Optional[bytes]:
@@ -500,6 +505,7 @@ def dump(
     output.mkdir(parents=True, exist_ok=True)
     saved: List[str] = []
     problems: List[Tuple[str, str]] = []
+    refused: List[Tuple[str, str]] = []
     not_offered: List[str] = []
     notes: List[str] = []
     stopped: List[str] = []
@@ -526,15 +532,21 @@ def dump(
             problems.append((endpoint, _describe(response)))
             log("  %s: %s" % (endpoint, _describe(response)))
             return None
-        (output / filename).write_bytes(response.content)
+        (output / filename).write_bytes(redact_bytes(response.content))
         saved.append(filename)
         log("  %s -> %s" % (endpoint, filename))
         return response.content
 
     def save_first(endpoints: Sequence[str], filename: str, optional: bool) -> None:
-        """Save the first endpoint that answers, redacted."""
+        """Save the first endpoint that answers, redacted.
+
+        Every endpoint refused before the last one tried is noted with its status:
+        what HikCamera does next can depend on each of them.
+        """
         reason = ""
-        for endpoint in endpoints:
+        for position, endpoint in enumerate(endpoints):
+            if position:
+                refused.append((endpoints[position - 1], reason))
             response = get(endpoint)
             if response is None:
                 return  # no answer: noted, and the next endpoint would wait as long
@@ -551,12 +563,17 @@ def dump(
         else:
             problems.append((endpoints[-1], reason))
 
+    def without_host(reason: str) -> str:
+        """A connection error names the device's host, which may be a name or an address."""
+        host = getattr(client, "host", "")
+        return redact(reason.replace(host, "the device") if host else reason)
+
     cameras: List[str] = []
     try:
         listing_name = "image_channels_list-%s.xml" % prefix
         known = detection.listings.get(bool(proxy))
         if isinstance(known, bytes):
-            (output / listing_name).write_bytes(known)
+            (output / listing_name).write_bytes(redact_bytes(known))
             saved.append(listing_name)
             log("  %s -> %s" % (base, listing_name))
             listing: Optional[bytes] = known
@@ -642,8 +659,9 @@ def dump(
     ]
     lines += cameras
     lines += notes
+    lines += ["refused: %s (%s)" % refusal for refusal in refused]
     lines += ["not offered: %s" % endpoint for endpoint in not_offered]
-    lines += ["not read: %s (%s)" % problem for problem in problems]
+    lines += ["not read: %s (%s)" % (endpoint, without_host(reason)) for endpoint, reason in problems]
     lines += stopped
     summary = "device-%s.txt" % prefix
     (output / summary).write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -652,7 +670,7 @@ def dump(
     log("Look through the files, zip the folder, and attach it to an issue at "
         "https://github.com/mezz64/pyHik/issues/new/choose: pick \"Share a device's files\" if the "
         "device works (its files can then go into pyhik's tests), or \"Camera\" or \"NVR\" to report "
-        "a problem. CONTRIBUTING.md shows how to add the files to test/fixtures/ yourself.")
+        "a problem. CONTRIBUTING.md shows how to add the folder to test/fixtures/devices/ yourself.")
     if stopped:
         return EXIT_FAILED
     return EXIT_PARTIAL if problems else EXIT_OK

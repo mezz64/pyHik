@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<EventTriggersCap version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<DiskfullTriggerCap>
+<isSupportCenter>true</isSupportCenter>
+<isSupportEmail>true</isSupportEmail>
+</DiskfullTriggerCap>
+<DiskerrorTriggerCap>
+<isSupportCenter>true</isSupportCenter>
+<isSupportEmail>true</isSupportEmail>
+</DiskerrorTriggerCap>
+<NicbrokenTriggerCap>
+</NicbrokenTriggerCap>
+<IpconflictTriggerCap>
+</IpconflictTriggerCap>
+<IllaccesTriggerCap>
+<isSupportCenter>true</isSupportCenter>
+<isSupportEmail>true</isSupportEmail>
+</IllaccesTriggerCap>
+<FiledDetectTriggerCap>
+<isSupportCenter>true</isSupportCenter>
+<isSupportRecord>true</isSupportRecord>
+<isSupportFTP>true</isSupportFTP>
+<isSupportEmail>true</isSupportEmail>
+</FiledDetectTriggerCap>
+<LineDetectTriggerCap>
+<isSupportCenter>true</isSupportCenter>
+<isSupportRecord>true</isSupportRecord>
+<isSupportFTP>true</isSupportFTP>
+<isSupportEmail>true</isSupportEmail>
+</LineDetectTriggerCap>
+</EventTriggersCap>

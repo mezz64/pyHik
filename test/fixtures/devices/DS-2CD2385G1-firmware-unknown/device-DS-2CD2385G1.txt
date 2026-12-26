@@ -1,0 +1,4 @@
+model: DS-2CD2385G1
+endpoints: camera
+channels: 1
+source: added by hand in #142, before python -m pyhik dump existed; the firmware is not known (#181)

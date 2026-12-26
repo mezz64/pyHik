@@ -1,0 +1,13 @@
+model: DS-2CD3132-I
+deviceType: IPCamera
+firmwareVersion: V5.2.5
+firmwareReleasedDate: build 141201
+endpoints: camera
+channels: 1
+pyhik: 0.5.2
+captured: 2026-12-25T14:33:12-05:00
+event_triggers-DS-2CD3132-I.xml: /ISAPI/Event/triggers
+event_triggers_cap-DS-2CD3132-I.xml: /ISAPI/Event/triggersCap
+video_channels-DS-2CD3132-I.xml: /ISAPI/System/Video/inputs/channels
+motion_detection-DS-2CD3132-I.xml: /ISAPI/System/Video/inputs/channels/1/motionDetection
+alert_stream-DS-2CD3132-I.txt: /ISAPI/Event/notification/alertStream, 120 s, 398 event(s), 0 picture(s) left out, the last part left out as the recording ended in it

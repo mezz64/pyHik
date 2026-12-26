@@ -1,0 +1,4 @@
+model: VDM10-VM-POE-2.0
+brand: Metzler
+firmwareVersion: V3.7.1
+source: the capture attached to #148, added by hand in #157, before python -m pyhik dump existed; the IP address and device name were replaced (REDACTED since)
