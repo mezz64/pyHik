@@ -249,6 +249,25 @@ def _device_id(device_info):
     return uuid.uuid4()
 
 
+class _SharedRequest:
+    """A request under way, whose answer goes to every caller waiting for it."""
+
+    def __init__(self):
+        self.done = threading.Event()
+        self.result = None
+        self.error = None
+
+    def wait(self):
+        """Wait for the answer, and return it, or raise what the request raised.
+
+        The request has timeouts of its own, so the wait needs none.
+        """
+        self.done.wait()
+        if self.error is not None:
+            raise self.error
+        return self.result
+
+
 class HikCamera(object):
     """Creates a new Hikvision api device."""
 
@@ -293,6 +312,9 @@ class HikCamera(object):
         self.mac_address = ''
         self.motion_detection = None
         self._motion_detection_xml = None
+        # The picture requests under way, by stream channel. See get_snapshot.
+        self._snapshots = {}
+        self._snapshots_lock = threading.Lock()
 
         self.root_url = urlunparse((
             scheme, f'{self.host}:{effective_port}', '', '', '', ''
@@ -512,6 +534,15 @@ class HikCamera(object):
 
         Returns:
             bytes: The snapshot image data, or None if the request fails.
+
+        Some devices refuse a picture request that comes while they answer
+        another one for the same channel, with a 503. A call that comes while a
+        picture of its channel is being taken therefore sends no request of its
+        own: it waits for that one and gets the same answer. Callers on several
+        threads, such as the main stream and substream cameras of one channel,
+        then share one picture, and callers that keep coming while a device
+        does not answer do not pile up requests behind each other. A call that
+        comes after the answer sends a new request: no picture is kept.
         """
         # Calculate stream channel based on device type
         # NVR uses channel * 100 + 1 format (e.g., channel 1 -> 101)
@@ -521,6 +552,29 @@ class HikCamera(object):
         else:
             stream_channel = 1
 
+        with self._snapshots_lock:
+            request = self._snapshots.get(stream_channel)
+            joined = request is not None
+            if not joined:
+                request = self._snapshots[stream_channel] = _SharedRequest()
+        if joined:
+            return request.wait()
+
+        try:
+            request.result = self._take_snapshot(stream_channel)
+        except Exception as err:
+            request.error = err
+            raise
+        finally:
+            # Taken out before the waiters are let go: a call from now on
+            # sends a new request instead of getting this answer.
+            with self._snapshots_lock:
+                del self._snapshots[stream_channel]
+            request.done.set()
+        return request.result
+
+    def _take_snapshot(self, stream_channel):
+        """Send the picture request of a stream channel, and return the picture."""
         url = '%s/ISAPI/Streaming/channels/%d/picture' % (
             self.root_url, stream_channel)
 
