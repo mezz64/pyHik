@@ -108,14 +108,15 @@ For a problem with events (motion, line crossing, a door station's calls, ...), 
   with its part boundaries and headers, up to its last whole part: when the recording ends
   in the middle of an event, that event is left out, and `device-<model>.txt` says so.
 
-In these event files, IP and MAC addresses, user names, passwords, channel names and card or
-employee numbers are replaced with `REDACTED`, in XML and in JSON, and pictures attached to
-events are left out, up to the stream's next boundary line (their part stays, empty). The
-image documents are saved unchanged: they hold settings only.
+In all the files, IP and MAC addresses, user names, passwords, channel names and card or
+employee numbers are replaced with `REDACTED`, in XML and in JSON; the rest of an
+image document is saved unchanged. Pictures attached to events are left out, up to the
+stream's next boundary line (their part stays, empty).
 
 A document that cannot be read, or that gets no answer (a camera that is offline on one
 channel of an NVR, for example), is listed under `not read` in `device-<model>.txt`, and the
-others are still saved. A rejected login (401) stops it at once, as more attempts could lock
+others are still saved. When pyhik has another endpoint to try for a document, one refused
+before it is listed under `refused`. A rejected login (401) stops it at once, as more attempts could lock
 the account.
 
 Options: `--host`, `--username`, `--port`, `--ssl`, `--no-verify` (they win over the

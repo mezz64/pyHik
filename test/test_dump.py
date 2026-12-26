@@ -130,6 +130,38 @@ class TestCamera(DumpTestCase):
         self.assertIn("\"Share a device's files\" if the device works", self.messages[-1])
         self.assertIn("\"Camera\" or \"NVR\" to report a problem", self.messages[-1])
 
+    def test_names_in_image_documents_are_redacted(self):
+        """However the channel list was read; every other byte is kept."""
+        for proxy in (None, False):
+            with self.subTest(proxy=proxy):
+                routes = camera_routes()
+                base = "/ISAPI/Image/channels"
+                originals = {}
+                for endpoint, stem in ((base, "image_channels_list-DS-2CD2385G1-I"),
+                                       (base + "/1/capabilities", "image_capabilities-DS-2CD2385G1-I-ch1"),
+                                       (base + "/1", "image_values-DS-2CD2385G1-I-ch1")):
+                    content = routes[endpoint][1].replace(b"</id>", b"</id>\r\n<name>Entr\xe9e</name>", 1)
+                    self.assertIn(b"<name>", content)
+                    routes[endpoint] = (200, content)
+                    originals[stem] = content
+                self.run_dump(FakeClient(routes), proxy=proxy)
+                for stem, content in originals.items():
+                    self.assertEqual((self.output / (stem + ".xml")).read_bytes(),
+                                     content.replace(b"Entr\xe9e", b"REDACTED"))
+
+    def test_the_summary_does_not_name_the_host(self):
+        for host in ("192.168.1.64", "front-door.example"):
+            with self.subTest(host=host):
+                routes = camera_routes()
+                routes["/ISAPI/Image/channels/1"] = ISAPIConnectionError("Cannot connect to %s" % host)
+                client = FakeClient(routes)
+                client.host = host
+                self.run_dump(client)
+                summary = (self.output / "device-DS-2CD2385G1-I.txt").read_text()
+                self.assertNotIn(host, summary)
+                self.assertIn("not read: /ISAPI/Image/channels/1 (no answer (Cannot connect to the device))",
+                              summary)
+
     def test_only_read_requests_are_sent(self):
         client = FakeClient(camera_routes())
         self.run_dump(client)
@@ -466,8 +498,9 @@ class TestEvents(DumpTestCase):
         routes = self.routes()
         del routes["/ISAPI/Event/triggers"]
         self.assertEqual(self.run_dump(FakeClient(routes), with_events=True), EXIT_PARTIAL)
-        self.assertIn("not read: /Event/triggers (HTTP 404 (notSupport))",
-                      (self.output / "device-DS-2CD2385G1-I.txt").read_text())
+        summary = (self.output / "device-DS-2CD2385G1-I.txt").read_text()
+        self.assertIn("refused: /ISAPI/Event/triggers (HTTP 404 (notSupport))", summary)
+        self.assertIn("not read: /Event/triggers (HTTP 404 (notSupport))", summary)
 
 
 class TestStream(DumpTestCase):

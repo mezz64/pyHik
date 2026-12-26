@@ -26,9 +26,8 @@ checked by every test run, so a change cannot break it unnoticed.
    Use the second form for a device whose events matter (a door station, a camera with
    smart events), and trigger some events while it records. [TROUBLESHOOTING.md](TROUBLESHOOTING.md#2-capture-what-the-device-sends)
    explains every file and option.
-2. Look through the files. The image documents hold settings only; in the event files and
-   the stream, addresses, user names, passwords and names are already replaced with
-   `REDACTED`, and pictures are left out. Remove anything else you do not want to share.
+2. Look through the files. In all of them, addresses, user names, passwords and
+   names are already replaced with `REDACTED`, and pictures are left out of the stream. Remove anything else you do not want to share.
 3. Zip the folder and open the **Share a device's files** form. It asks for the model as
    printed on the label (and the brand, for a rebranded device), the firmware, and your
    agreement that the files are added to the tests under the project's MIT license.
