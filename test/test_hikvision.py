@@ -444,6 +444,22 @@ class TriggersCapFallbackTestCase(unittest.TestCase):
 
     @patch("pyhik.hikvision.requests.Session")
     @patch("pyhik.hikvision.HikCamera.get_device_info")
+    def test_fallback_finds_line_and_field_detection(self, mock_info, mock_session):
+        """Named as a DS-2CD2232-I5 (V5.3.0) and a DS-2CD3132-I (V5.2.5) name them."""
+        mock_info.return_value = {"deviceName": "Test", "deviceID": "12345678901"}
+        camera = self._camera(mock_session, {
+            "/ISAPI/Event/triggers": (500, DISKFULL_ERROR_XML),
+            "/Event/triggers": (500, DISKFULL_ERROR_XML),
+            "/ISAPI/Event/triggersCap": (200, TRIGGERS_CAP_XML.replace(
+                "</EventTriggersCap>",
+                "<FiledDetectTriggerCap></FiledDetectTriggerCap>"
+                "<LineDetectTriggerCap></LineDetectTriggerCap></EventTriggersCap>")),
+        })
+        self.assertIn("Field Detection", camera.event_states)
+        self.assertIn("Line Crossing", camera.event_states)
+
+    @patch("pyhik.hikvision.requests.Session")
+    @patch("pyhik.hikvision.HikCamera.get_device_info")
     def test_no_events_when_triggers_cap_also_fails(self, mock_info, mock_session):
         mock_info.return_value = {"deviceName": "Test", "deviceID": "12345678901"}
         camera = self._camera(mock_session, {
