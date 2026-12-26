@@ -18,6 +18,7 @@ live in the other test files.
 from pathlib import Path
 from typing import Any, List, Optional, Tuple
 import logging
+import re
 import threading
 import unittest
 from unittest.mock import MagicMock, patch
@@ -186,6 +187,18 @@ def streams() -> List[Tuple[str, bytes]]:
 
 STREAMS = streams()
 
+# A firmware version in device-<model>.txt, the device's own or an NVR's camera's.
+_FIRMWARE = re.compile(r"^(firmwareVersion: |camera on channel [^:]*: .*, firmware ).*$", re.M)
+
+
+def text_to_check(name: str, content: bytes) -> str:
+    """A fixture's text for the privacy check. In device-<model>.txt the firmware
+    versions are left out: one of four numbers (V4.1.2.10) looks like an address."""
+    text = content.decode("utf-8", "surrogateescape")
+    if name.startswith("device-"):
+        text = _FIRMWARE.sub(r"\1", text)
+    return text
+
 
 class _StopOnReconnect(threading.Event):
     """alert_stream()'s kill event: its first wait, the backoff before a reconnect,
@@ -301,7 +314,7 @@ class TestFixturePrivacy(unittest.TestCase):
         for path in sorted(FIXTURES.rglob("*")):
             if not path.is_file():
                 continue
-            text = path.read_bytes().decode("utf-8", "surrogateescape")
+            text = text_to_check(path.name, path.read_bytes())
             redacted = redact(text)
             if redacted == text:
                 continue
@@ -322,6 +335,18 @@ class TestFixturePrivacy(unittest.TestCase):
                        "<ipAddress>REDACTED</ipAddress>", '"serialNo":\t90001'):
             with self.subTest(public):
                 self.assertEqual(redact(public), public)
+
+
+    def test_a_firmware_version_is_not_an_address(self):
+        summary = (b"firmwareVersion: V4.1.2.10\n"
+                   b"camera on channel 1: DS-2CD2385G1-I, firmware V4.1.2.11\n")
+        text = text_to_check("device-X.txt", summary)
+        self.assertEqual(redact(text), text)
+        for name, content in (("device-X.txt", summary + b"source: 192.168.1.64\n"),
+                              ("alert_stream-X.txt", b"firmwareVersion: 192.168.1.64\n")):
+            with self.subTest(name):
+                text = text_to_check(name, content)
+                self.assertNotEqual(redact(text), text)
 
 
 class TestFixtureStreamChecks(unittest.TestCase):

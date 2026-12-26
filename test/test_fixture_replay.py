@@ -32,6 +32,7 @@ import requests
 from pyhik.constants import CAM_DEVICE, NVR_DEVICE
 from pyhik.dump import SUMMARY_FIELDS, dump
 from pyhik.hikvision import HikCamera
+from pyhik.isapi import ISAPIConnectionError
 from test.test_dump import (
     INPUT_PROXY,
     MOTION,
@@ -49,8 +50,8 @@ from test.test_fixtures import device_folders, read_stream
 DEVICE_INFO = "/ISAPI/System/deviceInfo"
 TRIGGERS = ("/ISAPI/Event/triggers", "/Event/triggers")
 MOTION_DETECTION = "/ISAPI/System/Video/inputs/channels/1/motionDetection"
-# A document the device refused, in device-<model>.txt:
-# "not read: /ISAPI/Event/triggers (HTTP 500 (deviceError))".
+# An endpoint the device refused, in device-<model>.txt: "refused: /ISAPI/Event/triggers
+# (HTTP 500 (deviceError))", or "not read: ..." for the last one tried.
 _REFUSED = re.compile(r"^(/\S*) \(HTTP (\d{3})\b")
 # The stream thread uses the Video Loss events as its keep-alive: no sensor takes them.
 KEEP_ALIVE = "Video Loss"
@@ -83,7 +84,7 @@ class Device:
             endpoint = value.split(",")[0].strip()
             if "/" not in key and (self.folder / key).is_file() and endpoint.startswith("/"):
                 routes[endpoint] = (200, (self.folder / key).read_bytes())
-            elif key == "not read":
+            elif key in ("refused", "not read"):
                 refused = _REFUSED.match(value)
                 if refused:
                     routes[refused.group(1)] = (int(refused.group(2)), b"")
@@ -99,8 +100,9 @@ class Device:
 
     @property
     def has_event_documents(self) -> bool:
-        """Whether it was dumped with --with-events: the triggers were saved or refused."""
-        return any(endpoint in self.routes for endpoint in TRIGGERS)
+        """Whether it was dumped with --with-events: the triggers were saved, or refused at
+        the last endpoint too. When one gave no answer, it is not known what the device does."""
+        return self.triggers_saved or TRIGGERS[-1] in self.routes
 
     @property
     def triggers_saved(self) -> bool:
@@ -283,6 +285,25 @@ class TestFixtureReplayChecks(unittest.TestCase):
             camera, _ = set_up(device)
         self.assertIn("/Event/triggers -> 403", logged.output[0])
         self.assertEqual(camera.event_states, {})
+
+    def test_each_refused_endpoint_is_refused_with_its_own_status(self):
+        """HikCamera reads triggersCap when any triggers endpoint gave a server error."""
+        for statuses in ((500, 404), (404, 500)):
+            with self.subTest(statuses=statuses):
+                routes = camera_routes()
+                routes.update({endpoint: (status, b"") for endpoint, status in zip(TRIGGERS, statuses)})
+                routes["/ISAPI/Event/triggersCap"] = (
+                    200, b"<EventTriggersCap " + NS + b"><MotionDetectionTriggerCap/></EventTriggersCap>")
+                device = self.dumped(routes)
+                self.assertEqual([device.routes[endpoint][0] for endpoint in TRIGGERS], list(statuses))
+                camera, _ = set_up(device)
+                self.assertEqual(sensors(camera), ["Motion on channel 1"])
+
+    def test_triggers_without_an_answer_are_not_replayed(self):
+        routes = camera_routes()
+        routes["/ISAPI/Event/triggers"] = (500, b"")
+        routes["/Event/triggers"] = ISAPIConnectionError("Timeout connecting to 192.168.1.64")
+        self.assertFalse(self.dumped(routes).has_event_documents)
 
     def test_recorded_events_reach_their_sensor(self):
         device = self.dumped(stream=self.stream(alert(), alert(b"videoloss"), alert(b"VMD", b"inactive")))
