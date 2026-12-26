@@ -74,6 +74,8 @@ TRIGGERS_CAP_SUFFIX = 'TriggerCap'
 TRIGGERS_CAP_EVENTS = {
     'motiondetection': 'VMD',
     'illacces': 'illaccess',
+    'linedetect': 'linedetection',
+    'fileddetect': 'fielddetection',  # as the devices spell it
 }
 
 # The name 'id' should always be last
