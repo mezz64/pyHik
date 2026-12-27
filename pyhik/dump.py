@@ -11,7 +11,7 @@ missing is asked (the password is not echoed). Whether the device is a camera
 or an NVR is decided as ``checkisapi`` decides it. For a camera,
 or for every camera behind an NVR, it saves the image capabilities and
 current values documents, plus the channel list, to a new folder in the
-current directory. ``--with-events`` also saves the documents the event
+current directory, named ``<model>-<firmware>``. ``--with-events`` also saves the documents the event
 side of pyhik reads (triggers, their capabilities, the video channel list and
 the motion detection settings), and ``--stream`` records the device's live
 event stream for 60 seconds (or the number of seconds given), XML or JSON, as
@@ -195,6 +195,30 @@ def parse_proxy_cameras(content: bytes) -> List[Tuple[str, str, str]]:
 def safe_name(text: str) -> str:
     """Turn a model name into something safe for a file name."""
     return re.sub(r"[^A-Za-z0-9._-]+", "_", text).strip("_") or "unknown"
+
+
+def folder_name(info: Dict[str, str]) -> str:
+    """The name of a device's folder, as the test fixtures name them: <model>-<firmware>.
+
+    A device that does not say its model gets the time instead.
+    """
+    if not info.get("model"):
+        return "pyhik-dump-%s" % datetime.now().strftime("%Y%m%d-%H%M%S")
+    return "%s-%s" % (safe_name(info["model"]), safe_name(info.get("firmwareVersion") or "firmware-unknown"))
+
+
+def new_folder(name: str) -> Path:
+    """Make a folder in the current directory: <name>, or <name>-2, -3, ... when it is
+    there already, so that the files of an earlier dump are never mixed with these."""
+    folder = Path(name)
+    number = 1
+    while True:
+        try:
+            folder.mkdir()
+            return folder
+        except FileExistsError:
+            number += 1
+            folder = Path("%s-%d" % (name, number))
 
 
 def redact(text: str) -> str:
@@ -449,7 +473,7 @@ class _Detection:
 
 def dump(
     client: ISAPIClient,
-    output: Path,
+    output: Optional[Path] = None,
     proxy: Optional[bool] = None,
     channels: Optional[Sequence[str]] = None,
     log: Callable[[str], None] = print,
@@ -457,11 +481,12 @@ def dump(
     stream_seconds: Optional[float] = None,
     open_stream: Optional[Callable[[str, float], Any]] = None,
 ) -> int:
-    """Save the device's image documents to ``output``. Returns an exit code.
+    """Save the device's image documents to a folder. Returns an exit code.
 
     Args:
         client: A connected client.
-        output: Folder for the files; created if needed.
+        output: Folder for the files; created if needed. None for a new folder in
+            the current directory, named <model>-<firmware>.
         proxy: True for an NVR, False for a camera, None to decide from the
             device type.
         channels: Channel IDs to save; None for all listed channels.
@@ -502,7 +527,10 @@ def dump(
     base = NVR_CHANNELS if proxy else CAMERA_CHANNELS
     log("Reading %s image settings from %s" % ("NVR (proxied camera)" if proxy else "camera", base))
 
-    output.mkdir(parents=True, exist_ok=True)
+    if output is None:
+        output = new_folder(folder_name(info))
+    else:
+        output.mkdir(parents=True, exist_ok=True)
     saved: List[str] = []
     problems: List[Tuple[str, str]] = []
     refused: List[Tuple[str, str]] = []
@@ -720,7 +748,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     )
     parser.add_argument(
         "--output", type=Path,
-        help="folder for the files (default: a new pyhik-dump-<host>-<time> folder in the current directory)",
+        help="folder for the files (default: a new <model>-<firmware> folder in the current directory)",
     )
     args = parser.parse_args(argv)
     if args.stream is not None and args.stream <= 0:
@@ -741,14 +769,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         password=password, host=host, port=args.port, username=username,
         ssl=True if args.ssl else None, verify_ssl=False if args.no_verify else None,
     )
-    output = args.output or Path(
-        "pyhik-dump-%s-%s" % (safe_name(str(settings["host"])), datetime.now().strftime("%Y%m%d-%H%M%S"))
-    )
     client = ISAPIClient(**settings)
     try:
         return dump(
             client,
-            output,
+            args.output,
             proxy=args.proxy,
             channels=args.channel,
             with_events=args.with_events,
