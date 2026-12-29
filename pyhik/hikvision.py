@@ -42,7 +42,7 @@ from pyhik.constants import (
     DEFAULT_PORT, DEFAULT_RTSP_PORT, DEFAULT_HEADERS, XML_NAMESPACE, SENSOR_MAP,
     CAM_DEVICE, NVR_DEVICE, CONNECT_TIMEOUT, READ_TIMEOUT, SNAPSHOT_TIMEOUT,
     RECORDING_SEARCH_TIMEOUT, DOWNLOAD_TIMEOUT, STREAM_AUTH_FAILURES,
-    STREAM_AUTH_RETRY_INTERVAL, STREAM_AUTH_GRACE,
+    STREAM_AUTH_RETRY_INTERVAL, STREAM_AUTH_GRACE, STREAM_EMPTY_PAUSE,
     CHANNEL_NAMES, ID_TYPES,
     VALID_NOTIFICATION_METHODS, TRIGGERS_CAP_SUFFIX, TRIGGERS_CAP_EVENTS,
     __version__)
@@ -1083,6 +1083,8 @@ class HikCamera(object):
                     self.stream_auth_failed = False
                     self._set_stream_connected(True)
                     self.watchdog.start()
+                    connected_at = time.monotonic()
+                    got_event = False
 
                 for line in stream.iter_lines():
                     # _LOGGING.debug('Processing line from %s', self.name)
@@ -1101,6 +1103,7 @@ class HikCamera(object):
                             if parse_string:
                                 try:
                                     tree = ET.fromstring(parse_string)
+                                    got_event = True
                                     self.process_stream(tree, parse_string)
                                     self.update_stale()
                                 except ET.ParseError as err:
@@ -1128,6 +1131,7 @@ class HikCamera(object):
                                     # complete the object.
                                     tree = json_event_to_element(json_string)
                                     if tree is not None:
+                                        got_event = True
                                         self.process_stream(tree, json_string)
                                         self.update_stale()
                                         json_string = ""
@@ -1149,6 +1153,15 @@ class HikCamera(object):
                 # Some devices end the response normally from time to time.
                 _LOGGING.debug('%s Stream closed by device, reconnecting.',
                                self.name)
+                # Others have no working stream: they answer 200 and close it
+                # at once, every time. Without a pause that is hundreds of
+                # requests a second. It is not a failure, so the stream stays
+                # connected, and one that gave an event is not kept waiting.
+                if (not got_event and
+                        time.monotonic() - connected_at <= STREAM_EMPTY_PAUSE):
+                    if kill_event.wait(STREAM_EMPTY_PAUSE):
+                        break
+                    self.update_stale()
 
             # RequestException is the base class of every requests error and
             # covers read timeouts, which is how a silently dropped connection

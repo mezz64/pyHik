@@ -19,7 +19,8 @@ from pyhik.hikvision import (
 )
 from pyhik.constants import (
     CONNECT_TIMEOUT, DOWNLOAD_TIMEOUT, NVR_DEVICE, STREAM_AUTH_GRACE,
-    STREAM_AUTH_RETRY_INTERVAL, VALID_NOTIFICATION_METHODS
+    STREAM_AUTH_RETRY_INTERVAL, STREAM_EMPTY_PAUSE, VALID_NOTIFICATION_METHODS,
+    XML_NAMESPACE
 )
 
 XML = """<MotionDetection xmlns="http://www.hikvision.com/ver20/XMLSchema" version="2.0">
@@ -1500,7 +1501,8 @@ class _StreamRunner:
         """Run the stream loop over `responses`, then stop it.
 
         `now` is what time.monotonic() returns, or a list of what it returns
-        at each failure."""
+        when a stream opens, when it closes without an event, and at each
+        failure."""
         camera = make_camera()
         camera.hik_request_stream = MagicMock()
         camera.hik_request_stream.get.side_effect = responses
@@ -1531,8 +1533,9 @@ class StreamRefusalAfterADropTestCase(_StreamRunner, unittest.TestCase):
 
         self.assertFalse(camera.stream_auth_failed)
         self.assertNotIn(STREAM_AUTH_RETRY_INTERVAL, self.waits(kill_event))
-        # The usual backoff, which grows with each failure.
-        self.assertEqual(self.waits(kill_event)[1::2], [5, 10, 15, 20])
+        # After the pause for the empty stream, two waits for each failure. The
+        # second is the usual backoff, which grows with each failure.
+        self.assertEqual(self.waits(kill_event)[2::2], [5, 10, 15, 20])
 
     def test_the_stream_comes_back_once_the_device_takes_the_credentials(self):
         camera, kill_event = self.run_stream([
@@ -1552,7 +1555,8 @@ class StreamRefusalAfterADropTestCase(_StreamRunner, unittest.TestCase):
             [self.connected(),
              requests.exceptions.ConnectionError("connection refused"),
              self.refused(), self.refused(), self.refused()],
-            now=[0.0, STREAM_AUTH_GRACE - 1, STREAM_AUTH_GRACE + 1,
+            # The first two are the stream's own: opened, and closed.
+            now=[0.0, 0.0, 0.0, STREAM_AUTH_GRACE - 1, STREAM_AUTH_GRACE + 1,
                  STREAM_AUTH_GRACE + 30])
 
         self.assertTrue(camera.stream_auth_failed)
@@ -1580,6 +1584,120 @@ class StreamRefusalAfterADropTestCase(_StreamRunner, unittest.TestCase):
 
         self.assertTrue(camera.stream_auth_failed)
         self.assertEqual(self.waits(kill_event)[-1], STREAM_AUTH_RETRY_INTERVAL)
+
+
+class EmptyStreamTestCase(unittest.TestCase):
+    """Some devices, door stations mostly, have no working event stream: they
+    answer 200 with 40 bytes and close it, every time. They are not asked again
+    hundreds of times a second."""
+
+    EMPTY = b'<?xml version="1.0" encoding="UTF-8"?>\r\n'
+    XML_EVENT = (
+        b'<EventNotificationAlert xmlns="%s">\r\n<channelID>1</channelID>\r\n'
+        b'<eventType>%%s</eventType>\r\n<eventState>active</eventState>\r\n'
+        b'</EventNotificationAlert>\r\n' % XML_NAMESPACE.encode())
+    JSON_EVENT = (b'{\r\n"eventType": "VMD",\r\n"channelID": 1,\r\n'
+                  b'"eventState": "active"\r\n}\r\n')
+
+    def run_stream(self, *streams, camera=None, stop_in_pause=False):
+        """Run the stream loop over (body, seconds open) streams, one after the
+        other, and stop it when the last one is used. Returns the camera and
+        the waits. The clock only moves with the streams and the waits.
+        """
+        camera = camera or make_camera()
+        clock = [0.0]
+        waits = []
+        answers = []
+        for body, seconds in streams:
+            answers.append(self._stream(body, seconds, clock))
+        camera.hik_request_stream = MagicMock()
+        # A finite list: a request too many ends the test with an error.
+        camera.hik_request_stream.get.side_effect = answers
+
+        def wait(seconds):
+            waits.append(seconds)
+            clock[0] += seconds
+            return stop_in_pause
+
+        kill_event = MagicMock()
+        kill_event.wait.side_effect = wait
+        kill_event.is_set.side_effect = lambda: (
+            camera.hik_request_stream.get.call_count >= len(answers)
+            and not answers[-1].unread)
+        with patch("pyhik.hikvision.time") as fake_time:
+            fake_time.monotonic.side_effect = lambda: clock[0]
+            camera.alert_stream(threading.Event(), kill_event)
+        return camera, waits
+
+    @staticmethod
+    def _stream(body, seconds, clock):
+        response = MagicMock(status_code=requests.codes.ok, unread=[body])
+
+        def read1(*args, **kwargs):
+            if response.unread:
+                return response.unread.pop()
+            clock[0] += seconds
+            return b""
+
+        def iter_lines():
+            yield from response.unread.pop().splitlines()
+            clock[0] += seconds
+
+        response.iter_lines = iter_lines
+        response.raw.read1.side_effect = read1
+        return response
+
+    def test_a_stream_closed_at_once_is_not_opened_again_at_once(self):
+        camera = make_camera()
+        states = []
+        camera.add_update_callback(
+            lambda msg: states.append(camera.stream_connected), "sensor")
+        # The last stream stops the loop, before its own pause.
+        _, waits = self.run_stream(*[(self.EMPTY, 0.1)] * 4, camera=camera)
+
+        self.assertEqual(waits, [STREAM_EMPTY_PAUSE] * 3)
+        # Connected once, and never reported down until the loop was stopped.
+        self.assertEqual(states, [True, False])
+
+    def test_a_stream_that_gave_an_event_is_opened_again_at_once(self):
+        for name, event in (("motion", self.XML_EVENT % b"VMD"),
+                            ("keep-alive", self.XML_EVENT % b"videoloss"),
+                            ("unknown type", self.XML_EVENT % b"storageDetection"),
+                            ("JSON", self.JSON_EVENT)):
+            with self.subTest(name):
+                camera, waits = self.run_stream(*[(event, 0.1)] * 3)
+                self.assertEqual(waits, [])
+                self.assertEqual(camera.hik_request_stream.get.call_count, 3)
+
+    def test_a_quiet_stream_closed_after_a_while_is_opened_again_at_once(self):
+        """Some recorders and proxies close an idle stream on a timer."""
+        _, waits = self.run_stream(*[(b"\r\n", STREAM_EMPTY_PAUSE + 1)] * 3)
+
+        self.assertEqual(waits, [])
+
+    def test_an_event_does_not_count_for_the_next_stream(self):
+        _, waits = self.run_stream(
+            (self.XML_EVENT % b"VMD", 0.1), (self.EMPTY, 0.1), (self.EMPTY, 0.1))
+
+        self.assertEqual(waits, [STREAM_EMPTY_PAUSE])
+
+    def test_the_pause_ends_when_the_stream_is_stopped(self):
+        camera, waits = self.run_stream(
+            *[(self.EMPTY, 0.1)] * 3, stop_in_pause=True)
+
+        self.assertEqual(waits, [STREAM_EMPTY_PAUSE])
+        self.assertEqual(camera.hik_request_stream.get.call_count, 1)
+        self.assertFalse(camera.stream_connected)
+
+    def test_a_sensor_does_not_stay_on_while_no_events_come(self):
+        camera = make_camera()
+        camera.event_states["Motion"][0][0] = True
+        camera.event_states["Motion"][0][3] = (
+            datetime.datetime.now() - datetime.timedelta(seconds=60))
+
+        self.run_stream(*[(self.EMPTY, 0.1)] * 2, camera=camera)
+
+        self.assertFalse(camera.event_states["Motion"][0][0])
 
 
 class StreamLockoutTestCase(_StreamRunner, unittest.TestCase):
