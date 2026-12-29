@@ -1,0 +1,106 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ImageChannellist version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<ImageChannel version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<id>1</id>
+<enabled>true</enabled>
+<videoInputID>1</videoInputID>
+<ImageFlip version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<enabled>false</enabled>
+</ImageFlip>
+<WDR version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<enabled>false</enabled>
+<WDRLevel>41</WDRLevel>
+</WDR>
+<WDRExt version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<mode>close</mode>
+<WDRLevel>41</WDRLevel>
+</WDRExt>
+<BLC version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<enabled>true</enabled>
+<BLCMode>AUTO</BLCMode>
+<BLCRegionList>
+<BLCRegion>
+<id>1</id>
+<RegionCoordinatesList>
+<RegionCoordinates>
+<positionX>0</positionX>
+<positionY>0</positionY>
+</RegionCoordinates>
+<RegionCoordinates>
+<positionX>0</positionX>
+<positionY>0</positionY>
+</RegionCoordinates>
+<RegionCoordinates>
+<positionX>0</positionX>
+<positionY>0</positionY>
+</RegionCoordinates>
+<RegionCoordinates>
+<positionX>0</positionX>
+<positionY>0</positionY>
+</RegionCoordinates>
+</RegionCoordinatesList>
+</BLCRegion>
+</BLCRegionList>
+</BLC>
+<IrcutFilter version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<IrcutFilterType>night</IrcutFilterType>
+<IrcutFilterLevel>normal</IrcutFilterLevel>
+<IrcutFilterTime>5</IrcutFilterTime>
+</IrcutFilter>
+<IrcutFilterExt version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<IrcutFilterType>night</IrcutFilterType>
+<nightToDayFilterLevel>normal</nightToDayFilterLevel>
+<nightToDayFilterTime>5</nightToDayFilterTime>
+</IrcutFilterExt>
+<NoiseReduce version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<mode>advanced</mode>
+<AdvancedMode>
+<FrameNoiseReduceLevel>19</FrameNoiseReduceLevel>
+<InterFrameNoiseReduceLevel>50</InterFrameNoiseReduceLevel>
+</AdvancedMode>
+</NoiseReduce>
+<WhiteBlance version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<WhiteBlanceStyle>auto1</WhiteBlanceStyle>
+<WhiteBlanceRed>43</WhiteBlanceRed>
+<WhiteBlanceBlue>44</WhiteBlanceBlue>
+</WhiteBlance>
+<Exposure version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<ExposureType>manual</ExposureType>
+<OverexposeSuppress>
+<enabled>false</enabled>
+<Type>MANUAL</Type>
+<DistanceLevel>74</DistanceLevel>
+</OverexposeSuppress>
+</Exposure>
+<Sharpness version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<SharpnessLevel>70</SharpnessLevel>
+</Sharpness>
+<Gain version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<GainLevel>75</GainLevel>
+</Gain>
+<Shutter version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<ShutterLevel>1/120</ShutterLevel>
+</Shutter>
+<powerLineFrequency version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<powerLineFrequencyMode>60hz</powerLineFrequencyMode>
+</powerLineFrequency>
+<Color version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<brightnessLevel>80</brightnessLevel>
+<contrastLevel>45</contrastLevel>
+<saturationLevel>72</saturationLevel>
+</Color>
+<Scene version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<mode>outdoor</mode>
+</Scene>
+<PTZ version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<enabled>false</enabled>
+</PTZ>
+<HLC version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<enabled>true</enabled>
+<HLCLevel>50</HLCLevel>
+</HLC>
+<corridor version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<enabled>false</enabled>
+</corridor>
+</ImageChannel>
+</ImageChannellist>
