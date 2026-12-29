@@ -26,6 +26,9 @@ STREAM_AUTH_RETRY_INTERVAL = 1800
 # refuse logins for a while, and the stream should come back as soon as it
 # takes them again, not 30 minutes later.
 STREAM_AUTH_GRACE = 600
+# A device that closes the event stream this many seconds after it opened, or
+# sooner, without having sent an event is connected to again only after as long.
+STREAM_EMPTY_PAUSE = 5
 SNAPSHOT_TIMEOUT = 10
 RECORDING_SEARCH_TIMEOUT = 30
 DOWNLOAD_TIMEOUT = 300
