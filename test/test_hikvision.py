@@ -1507,8 +1507,7 @@ class _StreamRunner:
 
     @staticmethod
     def connected():
-        return MagicMock(status_code=requests.codes.ok,
-                         iter_lines=lambda: iter([]))
+        return stream_response()
 
     @staticmethod
     def waits(kill_event):
