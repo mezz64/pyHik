@@ -26,7 +26,7 @@ install_requires = [
 setup(
     name='pyHik',
     packages=['pyhik'],
-    version='0.5.1',
+    version='0.5.2',
     description='Python API for Hikvision cameras and NVRs - event streaming, ISAPI access, and device control.',
     long_description=long_description,
     long_description_content_type='text/markdown',

@@ -3,7 +3,7 @@ Content-Type: application/json; charset="UTF-8"
 Content-Length: 247
 
 {
-	"ipAddress":	"192.168.1.100",
+	"ipAddress":	"REDACTED",
 	"portNo":	80,
 	"protocol":	"HTTP",
 	"channelID":	1,
@@ -21,7 +21,7 @@ Content-Length: 414
 
 {
 	"channelID":	1,
-	"ipAddress":	"192.168.1.100",
+	"ipAddress":	"REDACTED",
 	"portNo":	80,
 	"protocol":	"HTTP",
 	"dateTime":	"2026-11-12T17:23:28+01:00",
@@ -30,7 +30,7 @@ Content-Length: 414
 	"eventState":	"active",
 	"eventDescription":	"Access Controller Event",
 	"AccessControllerEvent":	{
-		"deviceName":	"Door",
+		"deviceName":	"REDACTED",
 		"majorEventType":	1,
 		"subEventType":	3,
 		"serialNo":	90001,
@@ -42,7 +42,7 @@ Content-Type: application/json; charset="UTF-8"
 Content-Length: 247
 
 {
-	"ipAddress":	"192.168.1.100",
+	"ipAddress":	"REDACTED",
 	"portNo":	80,
 	"protocol":	"HTTP",
 	"channelID":	1,
@@ -57,7 +57,7 @@ Content-Type: application/json; charset="UTF-8"
 Content-Length: 247
 
 {
-	"ipAddress":	"192.168.1.100",
+	"ipAddress":	"REDACTED",
 	"portNo":	80,
 	"protocol":	"HTTP",
 	"channelID":	1,
@@ -72,7 +72,7 @@ Content-Type: application/json; charset="UTF-8"
 Content-Length: 247
 
 {
-	"ipAddress":	"192.168.1.100",
+	"ipAddress":	"REDACTED",
 	"portNo":	80,
 	"protocol":	"HTTP",
 	"channelID":	1,
@@ -90,7 +90,7 @@ Content-Length: 413
 
 {
 	"channelID":	1,
-	"ipAddress":	"192.168.1.100",
+	"ipAddress":	"REDACTED",
 	"portNo":	80,
 	"protocol":	"HTTP",
 	"dateTime":	"2026-11-12T17:24:39+01:00",
@@ -99,7 +99,7 @@ Content-Length: 413
 	"eventState":	"active",
 	"eventDescription":	"Access Controller Event",
 	"AccessControllerEvent":	{
-		"deviceName":	"Door",
+		"deviceName":	"REDACTED",
 		"majorEventType":	1,
 		"subEventType":	3,
 		"serialNo":	90002,
@@ -111,7 +111,7 @@ Content-Type: application/json; charset="UTF-8"
 Content-Length: 247
 
 {
-	"ipAddress":	"192.168.1.100",
+	"ipAddress":	"REDACTED",
 	"portNo":	80,
 	"protocol":	"HTTP",
 	"channelID":	1,
@@ -129,7 +129,7 @@ Content-Length: 413
 
 {
 	"channelID":	1,
-	"ipAddress":	"192.168.1.100",
+	"ipAddress":	"REDACTED",
 	"portNo":	80,
 	"protocol":	"HTTP",
 	"dateTime":	"2026-11-12T17:24:46+01:00",
@@ -138,7 +138,7 @@ Content-Length: 413
 	"eventState":	"active",
 	"eventDescription":	"Access Controller Event",
 	"AccessControllerEvent":	{
-		"deviceName":	"Door",
+		"deviceName":	"REDACTED",
 		"majorEventType":	1,
 		"subEventType":	3,
 		"serialNo":	90003,
@@ -150,7 +150,7 @@ Content-Type: application/json; charset="UTF-8"
 Content-Length: 247
 
 {
-	"ipAddress":	"192.168.1.100",
+	"ipAddress":	"REDACTED",
 	"portNo":	80,
 	"protocol":	"HTTP",
 	"channelID":	1,
@@ -168,7 +168,7 @@ Content-Length: 414
 
 {
 	"channelID":	1,
-	"ipAddress":	"192.168.1.100",
+	"ipAddress":	"REDACTED",
 	"portNo":	80,
 	"protocol":	"HTTP",
 	"dateTime":	"2026-11-12T17:24:56+01:00",
@@ -177,7 +177,7 @@ Content-Length: 414
 	"eventState":	"active",
 	"eventDescription":	"Access Controller Event",
 	"AccessControllerEvent":	{
-		"deviceName":	"Door",
+		"deviceName":	"REDACTED",
 		"majorEventType":	5,
 		"subEventType":	21,
 		"serialNo":	90004,
@@ -192,7 +192,7 @@ Content-Length: 438
 
 {
 	"channelID":	1,
-	"ipAddress":	"192.168.1.100",
+	"ipAddress":	"REDACTED",
 	"portNo":	80,
 	"protocol":	"HTTP",
 	"dateTime":	"2026-11-12T17:24:56+01:00",
@@ -201,7 +201,7 @@ Content-Length: 438
 	"eventState":	"active",
 	"eventDescription":	"Access Controller Event",
 	"AccessControllerEvent":	{
-		"deviceName":	"Door",
+		"deviceName":	"REDACTED",
 		"majorEventType":	5,
 		"subEventType":	158,
 		"serialNo":	90005,
@@ -223,7 +223,7 @@ Content-Length: 469
 
 {
 	"channelID":	1,
-	"ipAddress":	"192.168.1.100",
+	"ipAddress":	"REDACTED",
 	"portNo":	80,
 	"protocol":	"HTTP",
 	"dateTime":	"2026-11-12T17:24:57+01:00",
@@ -232,7 +232,7 @@ Content-Length: 469
 	"eventState":	"active",
 	"eventDescription":	"Access Controller Event",
 	"AccessControllerEvent":	{
-		"deviceName":	"Door",
+		"deviceName":	"REDACTED",
 		"majorEventType":	5,
 		"subEventType":	214,
 		"serialNo":	90006,
@@ -255,7 +255,7 @@ Content-Length: 414
 
 {
 	"channelID":	1,
-	"ipAddress":	"192.168.1.100",
+	"ipAddress":	"REDACTED",
 	"portNo":	80,
 	"protocol":	"HTTP",
 	"dateTime":	"2026-11-12T17:24:58+01:00",
@@ -264,7 +264,7 @@ Content-Length: 414
 	"eventState":	"active",
 	"eventDescription":	"Access Controller Event",
 	"AccessControllerEvent":	{
-		"deviceName":	"Door",
+		"deviceName":	"REDACTED",
 		"majorEventType":	5,
 		"subEventType":	22,
 		"serialNo":	90007,
@@ -276,7 +276,7 @@ Content-Type: application/json; charset="UTF-8"
 Content-Length: 247
 
 {
-	"ipAddress":	"192.168.1.100",
+	"ipAddress":	"REDACTED",
 	"portNo":	80,
 	"protocol":	"HTTP",
 	"channelID":	1,
@@ -291,7 +291,7 @@ Content-Type: application/json; charset="UTF-8"
 Content-Length: 247
 
 {
-	"ipAddress":	"192.168.1.100",
+	"ipAddress":	"REDACTED",
 	"portNo":	80,
 	"protocol":	"HTTP",
 	"channelID":	1,
@@ -306,7 +306,7 @@ Content-Type: application/json; charset="UTF-8"
 Content-Length: 247
 
 {
-	"ipAddress":	"192.168.1.100",
+	"ipAddress":	"REDACTED",
 	"portNo":	80,
 	"protocol":	"HTTP",
 	"channelID":	1,
@@ -321,7 +321,7 @@ Content-Type: application/json; charset="UTF-8"
 Content-Length: 247
 
 {
-	"ipAddress":	"192.168.1.100",
+	"ipAddress":	"REDACTED",
 	"portNo":	80,
 	"protocol":	"HTTP",
 	"channelID":	1,
@@ -336,7 +336,7 @@ Content-Type: application/json; charset="UTF-8"
 Content-Length: 247
 
 {
-	"ipAddress":	"192.168.1.100",
+	"ipAddress":	"REDACTED",
 	"portNo":	80,
 	"protocol":	"HTTP",
 	"channelID":	1,
@@ -351,7 +351,7 @@ Content-Type: application/json; charset="UTF-8"
 Content-Length: 247
 
 {
-	"ipAddress":	"192.168.1.100",
+	"ipAddress":	"REDACTED",
 	"portNo":	80,
 	"protocol":	"HTTP",
 	"channelID":	1,
@@ -366,7 +366,7 @@ Content-Type: application/json; charset="UTF-8"
 Content-Length: 247
 
 {
-	"ipAddress":	"192.168.1.100",
+	"ipAddress":	"REDACTED",
 	"portNo":	80,
 	"protocol":	"HTTP",
 	"channelID":	1,
@@ -381,7 +381,7 @@ Content-Type: application/json; charset="UTF-8"
 Content-Length: 247
 
 {
-	"ipAddress":	"192.168.1.100",
+	"ipAddress":	"REDACTED",
 	"portNo":	80,
 	"protocol":	"HTTP",
 	"channelID":	1,

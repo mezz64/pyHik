@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<MotionDetection version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<enabled>true</enabled>
+<enableHighlight>true</enableHighlight>
+<samplingInterval>2</samplingInterval>
+<startTriggerTime>500</startTriggerTime>
+<endTriggerTime>500</endTriggerTime>
+<regionType>grid</regionType>
+<Grid>
+<rowGranularity>15</rowGranularity>
+<columnGranularity>22</columnGranularity>
+</Grid>
+<MotionDetectionLayout version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<sensitivityLevel>40</sensitivityLevel>
+<layout>
+<gridMap>0000000000000000000000000000003c00003c08001e0c001e0fc01fcfc00fffc00fffc00ffce01fffe007ffc0</gridMap>
+</layout>
+</MotionDetectionLayout>
+</MotionDetection>

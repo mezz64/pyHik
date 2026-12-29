@@ -8,7 +8,7 @@ Licensed under the MIT license.
 
 MAJOR_VERSION = 0
 MINOR_VERSION = 5
-SUB_MINOR_VERSION = 1
+SUB_MINOR_VERSION = 2
 __version__ = '{}.{}.{}'.format(
     MAJOR_VERSION, MINOR_VERSION, SUB_MINOR_VERSION)
 
@@ -20,6 +20,12 @@ STREAM_AUTH_FAILURES = 2
 # Seconds between its attempts then. A locked account is usually open again
 # after about this long, and one attempt per interval does not keep it locked.
 STREAM_AUTH_RETRY_INTERVAL = 1800
+# Seconds after the event stream drops, or the device cannot be reached, during
+# which refusals are not counted towards the above, as long as none were
+# counted before the drop. A device that is starting up after a reboot can
+# refuse logins for a while, and the stream should come back as soon as it
+# takes them again, not 30 minutes later.
+STREAM_AUTH_GRACE = 600
 SNAPSHOT_TIMEOUT = 10
 RECORDING_SEARCH_TIMEOUT = 30
 DOWNLOAD_TIMEOUT = 300
@@ -71,6 +77,8 @@ TRIGGERS_CAP_SUFFIX = 'TriggerCap'
 TRIGGERS_CAP_EVENTS = {
     'motiondetection': 'VMD',
     'illacces': 'illaccess',
+    'linedetect': 'linedetection',
+    'fileddetect': 'fielddetection',  # as the devices spell it
 }
 
 # The name 'id' should always be last

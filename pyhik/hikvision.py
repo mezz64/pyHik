@@ -25,6 +25,7 @@ except ImportError:
     import xml.etree.ElementTree as ET
 
 import threading
+import time
 import requests
 from requests.auth import HTTPDigestAuth
 import urllib3
@@ -36,12 +37,13 @@ try:
 except ImportError:
     dispatcher = None
 
+from pyhik.auth import HikAuth, locked_for
 from pyhik.watchdog import Watchdog
 from pyhik.constants import (
     DEFAULT_PORT, DEFAULT_RTSP_PORT, DEFAULT_HEADERS, XML_NAMESPACE, SENSOR_MAP,
     CAM_DEVICE, NVR_DEVICE, CONNECT_TIMEOUT, READ_TIMEOUT, SNAPSHOT_TIMEOUT,
     RECORDING_SEARCH_TIMEOUT, DOWNLOAD_TIMEOUT, STREAM_AUTH_FAILURES,
-    STREAM_AUTH_RETRY_INTERVAL,
+    STREAM_AUTH_RETRY_INTERVAL, STREAM_AUTH_GRACE,
     CHANNEL_NAMES, ID_TYPES,
     VALID_NOTIFICATION_METHODS, TRIGGERS_CAP_SUFFIX, TRIGGERS_CAP_EVENTS,
     STREAM_READ_SIZE,
@@ -168,6 +170,25 @@ def _can_end_event(line):
 class _StreamCredentialsRefused(Exception):
     """The device answered the event stream with a 401."""
 
+    def __init__(self, message, locked=None):
+        super().__init__(message)
+        # Seconds left of a lockout the device reported, 0 if it gave none;
+        # None if it reported no lockout.
+        self.locked = locked
+
+
+# The start of a 401's body is enough to see whether it reports a lockout.
+_REFUSAL_BODY_LIMIT = 4096
+
+
+def _refusal_body(response):
+    """The start of a 401's body, which is short; b'' if it cannot be read."""
+    try:
+        body = response.raw.read(_REFUSAL_BODY_LIMIT, decode_content=True)
+    except Exception:  # pylint: disable=broad-except
+        return b''
+    return body if isinstance(body, bytes) else b''
+
 
 @dataclass
 class Recording:
@@ -285,6 +306,25 @@ def _device_id(device_info):
     return uuid.uuid4()
 
 
+class _SharedRequest:
+    """A request under way, whose answer goes to every caller waiting for it."""
+
+    def __init__(self):
+        self.done = threading.Event()
+        self.result = None
+        self.error = None
+
+    def wait(self):
+        """Wait for the answer, and return it, or raise what the request raised.
+
+        The request has timeouts of its own, so the wait needs none.
+        """
+        self.done.wait()
+        if self.error is not None:
+            raise self.error
+        return self.result
+
+
 class HikCamera(object):
     """Creates a new Hikvision api device."""
 
@@ -329,6 +369,9 @@ class HikCamera(object):
         self.mac_address = ''
         self.motion_detection = None
         self._motion_detection_xml = None
+        # The picture requests under way, by stream channel. See get_snapshot.
+        self._snapshots = {}
+        self._snapshots_lock = threading.Lock()
 
         self.root_url = urlunparse((
             scheme, f'{self.host}:{effective_port}', '', '', '', ''
@@ -338,12 +381,15 @@ class HikCamera(object):
         # that sends them every second does not flood a debug log.
         self._logged_untyped_tags = set()
 
+        # One authentication for both sessions, so that they agree on the
+        # scheme: it starts with Basic and follows the device whenever a 401
+        # asks for another one, at startup or after a reboot (#174).
+        self._auth = HikAuth(usr, pwd)
+
         # Build requests session for main thread API calls (snapshots, etc.)
-        # Default to basic authentication. It will change to digest inside
-        # get_device_info if basic fails
         self.hik_request = requests.Session()
         self.hik_request.verify = verify_ssl
-        self.hik_request.auth = (usr, pwd)
+        self.hik_request.auth = self._auth
         self.hik_request.headers.update(DEFAULT_HEADERS)
 
         # Separate session for the alert stream daemon thread.
@@ -351,7 +397,7 @@ class HikCamera(object):
         # must not share a session with main-thread API calls.
         self.hik_request_stream = requests.Session()
         self.hik_request_stream.verify = verify_ssl
-        self.hik_request_stream.auth = (usr, pwd)
+        self.hik_request_stream.auth = self._auth
         self.hik_request_stream.headers.update(DEFAULT_HEADERS)
 
         # Define event stream processing thread
@@ -473,6 +519,12 @@ class HikCamera(object):
         url = ('%s/ISAPI/System/Video/inputs/'
                'channels/1/motionDetection') % self.root_url
 
+        if self._motion_detection_xml is None:
+            # Never read: the device does not support it or was unreachable.
+            _LOGGING.error('Unable to set motion detection: the device did '
+                           'not report its motion detection settings.')
+            return
+
         enabled = self._motion_detection_xml.find(self.element_query('enabled'))
         if enabled is None:
             _LOGGING.error("Couldn't find 'enabled' in the xml")
@@ -539,6 +591,15 @@ class HikCamera(object):
 
         Returns:
             bytes: The snapshot image data, or None if the request fails.
+
+        Some devices refuse a picture request that comes while they answer
+        another one for the same channel, with a 503. A call that comes while a
+        picture of its channel is being taken therefore sends no request of its
+        own: it waits for that one and gets the same answer. Callers on several
+        threads, such as the main stream and substream cameras of one channel,
+        then share one picture, and callers that keep coming while a device
+        does not answer do not pile up requests behind each other. A call that
+        comes after the answer sends a new request: no picture is kept.
         """
         # Calculate stream channel based on device type
         # NVR uses channel * 100 + 1 format (e.g., channel 1 -> 101)
@@ -548,6 +609,29 @@ class HikCamera(object):
         else:
             stream_channel = 1
 
+        with self._snapshots_lock:
+            request = self._snapshots.get(stream_channel)
+            joined = request is not None
+            if not joined:
+                request = self._snapshots[stream_channel] = _SharedRequest()
+        if joined:
+            return request.wait()
+
+        try:
+            request.result = self._take_snapshot(stream_channel)
+        except Exception as err:
+            request.error = err
+            raise
+        finally:
+            # Taken out before the waiters are let go: a call from now on
+            # sends a new request instead of getting this answer.
+            with self._snapshots_lock:
+                del self._snapshots[stream_channel]
+            request.done.set()
+        return request.result
+
+    def _take_snapshot(self, stream_channel):
+        """Send the picture request of a stream channel, and return the picture."""
         url = '%s/ISAPI/Streaming/channels/%d/picture' % (
             self.root_url, stream_channel)
 
@@ -753,31 +837,19 @@ class HikCamera(object):
         """Parse deviceInfo into dictionary."""
         device_info = {}
         url = '%s/ISAPI/System/deviceInfo' % self.root_url
-        using_digest = False
         self.auth_failed = False
 
+        # The session's authentication moves from Basic to Digest by itself
+        # when the device asks for it, so a 401 here means the credentials
+        # were refused.
         try:
             response = self.hik_request.get(url, timeout=CONNECT_TIMEOUT)
-            if response.status_code == requests.codes.unauthorized:
-                _LOGGING.debug('Basic authentication failed. Using digest.')
-                self.hik_request.auth = HTTPDigestAuth(self.usr, self.pwd)
-                self.hik_request_stream.auth = HTTPDigestAuth(self.usr, self.pwd)
-                using_digest = True
-                response = self.hik_request.get(url, timeout=CONNECT_TIMEOUT)
 
             if response.status_code == requests.codes.not_found:
                 # Try alternate URL for deviceInfo
                 _LOGGING.debug('Using alternate deviceInfo URL.')
                 url = '%s/System/deviceInfo' % self.root_url
                 response = self.hik_request.get(url, timeout=CONNECT_TIMEOUT)
-                # Seems to be difference between camera and nvr, they can't seem to
-                # agree if they should 404 or 401 first
-                if not using_digest and response.status_code == requests.codes.unauthorized:
-                    _LOGGING.debug('Basic authentication failed. Using digest.')
-                    self.hik_request.auth = HTTPDigestAuth(self.usr, self.pwd)
-                    self.hik_request_stream.auth = HTTPDigestAuth(self.usr, self.pwd)
-                    using_digest = True
-                    response = self.hik_request.get(url, timeout=CONNECT_TIMEOUT)
 
         except (requests.exceptions.RequestException,
                 requests.exceptions.ConnectionError) as err:
@@ -933,7 +1005,9 @@ class HikCamera(object):
 
         if nvrflag:
             self.device_type = NVR_DEVICE
-        else:
+        elif self.device_type is None:
+            # deviceInfo may already have said this is a recorder. One with
+            # events only on channel 1 looks like a camera here.
             self.device_type = CAM_DEVICE
         _LOGGING.debug('Processed %s as %s Device.',
                        self.cam_id, self.device_type)
@@ -1027,6 +1101,8 @@ class HikCamera(object):
         json_string = ""
         fail_count = 0
         auth_failures = 0
+        # Until when refusals are not counted in auth_failures.
+        grace_until = float('-inf')
 
         url = '%s/ISAPI/Event/notification/alertStream' % self.root_url
 
@@ -1047,9 +1123,12 @@ class HikCamera(object):
                                                                   READ_TIMEOUT))
 
                 if stream.status_code == requests.codes.unauthorized:
+                    body = _refusal_body(stream)
                     stream.close()
+                    _LOGGING.debug('%s refused the event stream. Its answer '
+                                   'starts with: %r', self.name, body[:300])
                     raise _StreamCredentialsRefused(
-                        'The device rejected the credentials.')
+                        'The device rejected the credentials.', locked_for(body))
                 if stream.status_code != requests.codes.ok:
                     raise ValueError('Connection unsucessful (HTTP %s).'
                                      % stream.status_code)
@@ -1141,16 +1220,43 @@ class HikCamera(object):
                 fail_count += 1
                 watchdog_reset = reset_event.is_set()
                 reset_event.clear()
-                if isinstance(err, _StreamCredentialsRefused):
-                    auth_failures += 1
-                refused = auth_failures >= STREAM_AUTH_FAILURES and isinstance(
-                    err, _StreamCredentialsRefused)
+                refusal = isinstance(err, _StreamCredentialsRefused)
+                locked = err.locked if refusal else None
+                now = time.monotonic()
+                if not refusal:
+                    # The stream dropped, or the device could not be reached,
+                    # for instance because it is rebooting. Once it is back it
+                    # can refuse logins until it has finished starting, so
+                    # refusals are not counted for a while. Not when refusals
+                    # were already counted: then the credentials were refused
+                    # before the drop, and slowing down still protects the
+                    # account (#158).
+                    if not watchdog_reset and auth_failures == 0:
+                        grace_until = now + STREAM_AUTH_GRACE
+                elif locked is None:
+                    if now < grace_until:
+                        _LOGGING.debug(
+                            '%s refused the event stream soon after it dropped. '
+                            'Not counted: the device may still be starting.',
+                            self.name)
+                    else:
+                        auth_failures += 1
+                refused = refusal and auth_failures >= STREAM_AUTH_FAILURES
                 # The flag says why the stream is down now: any other failure,
                 # such as an offline device, clears it. Set before the stream
                 # is reported down, so that the callbacks see it.
                 auth_flag_changed = refused != self.stream_auth_failed
                 self.stream_auth_failed = refused
-                if refused:
+                if locked is not None:
+                    # The device says when it lets this user try again, and
+                    # an attempt before then can only make the lock last.
+                    backoff = (min(locked, STREAM_AUTH_RETRY_INTERVAL) if locked
+                               else STREAM_AUTH_RETRY_INTERVAL)
+                    _LOGGING.warning(
+                        '%s has locked out this user after failed logins. '
+                        'Trying the event stream again in %d seconds.',
+                        self.name, backoff + 5)
+                elif refused:
                     # The device refuses the credentials. More attempts at the
                     # usual pace can lock the account, so slow down and let the
                     # consumer know. The stream is not given up: a locked

@@ -14,14 +14,14 @@ import xml.etree.ElementTree as ET
 
 from pathlib import Path
 from unittest.mock import call, MagicMock, patch, PropertyMock
-from requests.auth import HTTPDigestAuth
+from pyhik.auth import HikAuth
 from pyhik import hikvision
 from pyhik.hikvision import (
     HikCamera, get_video_channels, inject_events_into_camera
 )
 from pyhik.constants import (
-    CONNECT_TIMEOUT, DOWNLOAD_TIMEOUT, NVR_DEVICE, STREAM_AUTH_RETRY_INTERVAL,
-    VALID_NOTIFICATION_METHODS
+    CONNECT_TIMEOUT, DOWNLOAD_TIMEOUT, NVR_DEVICE, STREAM_AUTH_GRACE,
+    STREAM_AUTH_RETRY_INTERVAL, VALID_NOTIFICATION_METHODS
 )
 
 XML = """<MotionDetection xmlns="http://www.hikvision.com/ver20/XMLSchema" version="2.0">
@@ -446,6 +446,22 @@ class TriggersCapFallbackTestCase(unittest.TestCase):
 
     @patch("pyhik.hikvision.requests.Session")
     @patch("pyhik.hikvision.HikCamera.get_device_info")
+    def test_fallback_finds_line_and_field_detection(self, mock_info, mock_session):
+        """Named as a DS-2CD2232-I5 (V5.3.0) and a DS-2CD3132-I (V5.2.5) name them."""
+        mock_info.return_value = {"deviceName": "Test", "deviceID": "12345678901"}
+        camera = self._camera(mock_session, {
+            "/ISAPI/Event/triggers": (500, DISKFULL_ERROR_XML),
+            "/Event/triggers": (500, DISKFULL_ERROR_XML),
+            "/ISAPI/Event/triggersCap": (200, TRIGGERS_CAP_XML.replace(
+                "</EventTriggersCap>",
+                "<FiledDetectTriggerCap></FiledDetectTriggerCap>"
+                "<LineDetectTriggerCap></LineDetectTriggerCap></EventTriggersCap>")),
+        })
+        self.assertIn("Field Detection", camera.event_states)
+        self.assertIn("Line Crossing", camera.event_states)
+
+    @patch("pyhik.hikvision.requests.Session")
+    @patch("pyhik.hikvision.HikCamera.get_device_info")
     def test_no_events_when_triggers_cap_also_fails(self, mock_info, mock_session):
         mock_info.return_value = {"deviceName": "Test", "deviceID": "12345678901"}
         camera = self._camera(mock_session, {
@@ -484,6 +500,34 @@ class TriggersCapFallbackTestCase(unittest.TestCase):
         self.assertEqual(
             camera.get_stream_url(channel=2),
             "rtsp://u:p@localhost:554/Streaming/Channels/201")
+
+    @patch("pyhik.hikvision.requests.Session")
+    @patch("pyhik.hikvision.HikCamera.get_device_info")
+    def test_nvr_with_one_channel_keeps_type_and_urls(self, mock_info, mock_session):
+        triggers = """<EventNotification><EventTriggerList><EventTrigger>
+            <eventType>VMD</eventType>
+            <videoInputChannelID>1</videoInputChannelID>
+            <EventTriggerNotificationList><EventTriggerNotification>
+                <notificationMethod>center</notificationMethod>
+            </EventTriggerNotification></EventTriggerNotificationList>
+        </EventTrigger></EventTriggerList></EventNotification>"""
+        for info_type, device_type, stream in (
+                ("NVR", "NVR", 101), ("DVR", "NVR", 101), ("IPCamera", "CAM", 1)):
+            with self.subTest(deviceType=info_type):
+                mock_info.return_value = {
+                    "deviceName": "Test", "deviceID": "12345678901",
+                    "deviceType": info_type}
+                camera = self._camera(mock_session, {
+                    "/ISAPI/Event/triggers": (200, triggers),
+                    "/ISAPI/System/Video/inputs/channels/1/motionDetection": (404, ""),
+                })
+                camera.usr, camera.pwd = "u", "p"
+                camera.initialize()
+                self.assertEqual(camera.event_states["Motion"][0][1], 1)
+                self.assertEqual(camera.device_type, device_type)
+                self.assertEqual(
+                    camera.get_stream_url(channel=1),
+                    "rtsp://u:p@localhost:554/Streaming/Channels/%d" % stream)
 
     @patch("pyhik.hikvision.requests.Session")
     @patch("pyhik.hikvision.HikCamera.get_device_info")
@@ -600,35 +644,25 @@ class ThreadSafetyTestCase(unittest.TestCase):
         api_session.headers.update.assert_called_once()
         stream_session.headers.update.assert_called_once()
 
+    @patch("pyhik.hikvision.HikCamera.get_motion_detection")
+    @patch("pyhik.hikvision.HikCamera.get_device_info")
+    @patch("pyhik.hikvision.HikCamera.get_event_triggers")
     @patch("pyhik.hikvision.requests.Session")
-    def test_digest_auth_updates_both_sessions(self, mock_session_cls):
-        """Test that auth negotiation falling back to digest updates both sessions."""
+    def test_both_sessions_share_one_authentication(
+        self, mock_session_cls, mock_triggers, mock_info, mock_motion
+    ):
+        """Both sessions follow the same negotiation, so that a scheme the
+        device asks for on one is used on the other too (#174)."""
+        mock_info.return_value = {"deviceName": "Test", "deviceID": "12345678901"}
+        mock_triggers.return_value = {}
         api_session = MagicMock(name="api_session")
         stream_session = MagicMock(name="stream_session")
         mock_session_cls.side_effect = [api_session, stream_session]
 
-        # First call returns 401 (basic auth failed), second call succeeds
-        device_info_xml = (
-            '<?xml version="1.0" encoding="UTF-8"?>'
-            '<DeviceInfo xmlns="http://www.hikvision.com/ver20/XMLSchema">'
-            '<deviceName>TestCam</deviceName>'
-            '<deviceID>12345678901</deviceID>'
-            '</DeviceInfo>'
-        )
-        unauthorized_resp = MagicMock(status_code=requests.codes.unauthorized)
-        ok_resp = MagicMock(status_code=requests.codes.ok, text=device_info_xml)
-        # get_device_info: 1st call → 401, 2nd call (digest) → 200
-        # get_event_triggers: → not_found twice, then triggersCap → not_found
-        # get_motion_detection: → not_found (skip)
-        not_found_resp = MagicMock(status_code=requests.codes.not_found)
-        api_session.get.side_effect = [unauthorized_resp, ok_resp, not_found_resp, not_found_resp, not_found_resp,
-                                    not_found_resp]
+        HikCamera(host="localhost", usr="admin", pwd="pass")
 
-        camera = HikCamera(host="localhost", usr="admin", pwd="pass")
-
-        # Both sessions should have been switched to digest auth
-        self.assertIsInstance(api_session.auth, HTTPDigestAuth)
-        self.assertIsInstance(stream_session.auth, HTTPDigestAuth)
+        self.assertIsInstance(api_session.auth, HikAuth)
+        self.assertIs(api_session.auth, stream_session.auth)
 
     @patch("pyhik.hikvision.HikCamera.get_motion_detection")
     @patch("pyhik.hikvision.HikCamera.get_device_info")
@@ -671,6 +705,8 @@ class ThreadSafetyTestCase(unittest.TestCase):
         camera.root_url = "http://localhost:80"
         camera.name = "Test"
         camera.hik_request = MagicMock(name="api_session")
+        camera._snapshots = {}
+        camera._snapshots_lock = threading.Lock()
         return camera
 
     def test_nvr_snapshot_falls_back_to_streaming_proxy(self):
@@ -777,6 +813,145 @@ def make_camera(triggers=None):
         mock_session.return_value.get.return_value = MagicMock(
             status_code=requests.codes.not_found)
         return HikCamera(host="localhost")
+
+
+class SharedSnapshotTestCase(unittest.TestCase):
+    """A snapshot asked for while its channel's picture is taken shares it.
+
+    The device holds each picture request until the test lets it answer, so the
+    tests decide which calls come while a request is under way, with no sleeps.
+    """
+
+    def setUp(self):
+        self.camera = ThreadSafetyTestCase.nvr_camera()
+        self.camera.hik_request.get.side_effect = self._get
+        self.sent = []
+        self._sent = threading.Semaphore(0)
+        self._joined = threading.Semaphore(0)
+        self.answer = threading.Event()
+        # Each picture is its URL, so a picture shows which request it is from.
+        self.respond = lambda url: MagicMock(
+            status_code=requests.codes.ok, content=url.encode())
+
+        wait = hikvision._SharedRequest.wait
+
+        def joined(request):
+            self._joined.release()
+            return wait(request)
+
+        patcher = patch.object(hikvision._SharedRequest, "wait", joined)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        # Never leave a thread waiting for an answer.
+        self.addCleanup(self.answer.set)
+
+    def _get(self, url, timeout):
+        self.sent.append(url)
+        self._sent.release()
+        self.answer.wait(5)
+        return self.respond(url)
+
+    def _call(self, channel):
+        """Call get_snapshot(channel) in a thread of its own."""
+        outcome = {}
+
+        def run():
+            try:
+                outcome["picture"] = self.camera.get_snapshot(channel)
+            except Exception as err:  # pylint: disable=broad-except
+                outcome["error"] = err
+
+        thread = threading.Thread(target=run, daemon=True)
+        thread.start()
+        return thread, outcome
+
+    def _wait_sent(self, count):
+        """Wait until `count` more requests are under way."""
+        for _ in range(count):
+            self.assertTrue(self._sent.acquire(timeout=5))
+
+    def _wait_joined(self, count):
+        """Wait until `count` more calls wait for a request under way."""
+        for _ in range(count):
+            self.assertTrue(self._joined.acquire(timeout=5))
+
+    @staticmethod
+    def _outcomes(*calls):
+        outcomes = []
+        for thread, outcome in calls:
+            thread.join(5)
+            assert not thread.is_alive()
+            outcomes.append(outcome)
+        return outcomes
+
+    def test_calls_during_a_request_share_its_picture(self):
+        first = self._call(1)
+        self._wait_sent(1)
+        others = [self._call(1) for _ in range(3)]
+        self._wait_joined(3)
+        self.answer.set()
+
+        picture = b"http://localhost:80/ISAPI/Streaming/channels/101/picture"
+        self.assertEqual(self._outcomes(first, *others),
+                         [{"picture": picture}] * 4)
+        self.assertEqual(len(self.sent), 1)
+
+    def test_channels_of_an_nvr_do_not_wait_for_each_other(self):
+        one = self._call(1)
+        self._wait_sent(1)
+        two = self._call(2)
+        # Sent while the first one is still under way.
+        self._wait_sent(1)
+        self.answer.set()
+
+        self.assertEqual(self._outcomes(one, two), [
+            {"picture": b"http://localhost:80/ISAPI/Streaming/channels/101/picture"},
+            {"picture": b"http://localhost:80/ISAPI/Streaming/channels/201/picture"},
+        ])
+
+    def test_a_call_after_the_answer_sends_a_new_request(self):
+        self.answer.set()
+
+        self.camera.get_snapshot(1)
+        self.camera.get_snapshot(1)
+
+        self.assertEqual(len(self.sent), 2)
+
+    def test_a_failed_request_fails_for_its_waiters_too(self):
+        """A 503, and the proxy fallback it leads to on an NVR, are sent once
+        for every call that waits, not once per call."""
+        self.respond = lambda url: MagicMock(
+            status_code=requests.codes.service_unavailable)
+        first = self._call(1)
+        self._wait_sent(1)
+        other = self._call(1)
+        self._wait_joined(1)
+        self.answer.set()
+
+        self.assertEqual(self._outcomes(first, other), [{"picture": None}] * 2)
+        self.assertEqual(self.sent, [
+            "http://localhost:80/ISAPI/Streaming/channels/101/picture",
+            "http://localhost:80/ISAPI/ContentMgmt/StreamingProxy/channels/101/picture",
+        ])
+
+    def test_an_error_goes_to_every_waiter_and_is_not_kept(self):
+        error = RuntimeError("unexpected")
+
+        def respond(url):
+            raise error
+
+        self.respond = respond
+        first = self._call(1)
+        self._wait_sent(1)
+        other = self._call(1)
+        self._wait_joined(1)
+        self.answer.set()
+
+        self.assertEqual(self._outcomes(first, other), [{"error": error}] * 2)
+
+        self.respond = lambda url: MagicMock(
+            status_code=requests.codes.ok, content=b"picture")
+        self.assertEqual(self.camera.get_snapshot(1), b"picture")
 
 
 class UnsupportedSensorTypeTestCase(unittest.TestCase):
@@ -1321,6 +1496,152 @@ class StreamCredentialsTestCase(unittest.TestCase):
         self.assertFalse(camera.stream_auth_failed)
 
 
+class _StreamRunner:
+    """Runs the event stream loop over a list of answers from the device."""
+
+    @staticmethod
+    def refused(body=b""):
+        response = MagicMock(status_code=requests.codes.unauthorized)
+        response.raw.read.return_value = body
+        return response
+
+    @staticmethod
+    def connected():
+        return MagicMock(status_code=requests.codes.ok,
+                         iter_lines=lambda: iter([]))
+
+    @staticmethod
+    def waits(kill_event):
+        return [c.args[0] for c in kill_event.wait.call_args_list]
+
+    def run_stream(self, responses, now=0.0, reset_event=None):
+        """Run the stream loop over `responses`, then stop it.
+
+        `now` is what time.monotonic() returns, or a list of what it returns
+        at each failure."""
+        camera = make_camera()
+        camera.hik_request_stream = MagicMock()
+        camera.hik_request_stream.get.side_effect = responses
+        # Stops once every response was used, after the waits that follow it.
+        kill_event = MagicMock()
+        kill_event.wait.return_value = False
+        kill_event.is_set.side_effect = lambda: (
+            camera.hik_request_stream.get.call_count >= len(responses))
+        with patch("pyhik.hikvision.time") as clock:
+            if isinstance(now, list):
+                clock.monotonic.side_effect = now
+            else:
+                clock.monotonic.return_value = now
+            camera.alert_stream(reset_event or threading.Event(), kill_event)
+        return camera, kill_event
+
+
+class StreamRefusalAfterADropTestCase(_StreamRunner, unittest.TestCase):
+    """A device that has just rebooted can refuse logins for a while (#174).
+    That is not taken for refused credentials, so the stream comes back as
+    soon as the device takes them again."""
+
+    def test_refusals_soon_after_a_drop_keep_the_usual_pace(self):
+        camera, kill_event = self.run_stream([
+            self.connected(),
+            requests.exceptions.ConnectionError("connection refused"),
+            self.refused(), self.refused(), self.refused()])
+
+        self.assertFalse(camera.stream_auth_failed)
+        self.assertNotIn(STREAM_AUTH_RETRY_INTERVAL, self.waits(kill_event))
+        # The usual backoff, which grows with each failure.
+        self.assertEqual(self.waits(kill_event)[1::2], [5, 10, 15, 20])
+
+    def test_the_stream_comes_back_once_the_device_takes_the_credentials(self):
+        camera, kill_event = self.run_stream([
+            self.connected(),
+            requests.exceptions.ReadTimeout("read timed out"),
+            self.refused(), self.refused(), self.refused(),
+            self.connected()])
+
+        self.assertFalse(camera.stream_auth_failed)
+        self.assertEqual(camera.hik_request_stream.get.call_count, 6)
+        # Without a long wait in between, and never reported as refused.
+        self.assertNotIn(STREAM_AUTH_RETRY_INTERVAL, self.waits(kill_event))
+
+    def test_refusals_count_again_once_the_grace_is_over(self):
+        """A password changed while the device was down is still noticed."""
+        camera, kill_event = self.run_stream(
+            [self.connected(),
+             requests.exceptions.ConnectionError("connection refused"),
+             self.refused(), self.refused(), self.refused()],
+            now=[0.0, STREAM_AUTH_GRACE - 1, STREAM_AUTH_GRACE + 1,
+                 STREAM_AUTH_GRACE + 30])
+
+        self.assertTrue(camera.stream_auth_failed)
+        self.assertEqual(self.waits(kill_event)[-1], STREAM_AUTH_RETRY_INTERVAL)
+
+    def test_no_grace_when_refusals_came_before_the_drop(self):
+        """The credentials were already being refused: the drop does not
+        bring back attempts at the usual pace (#158)."""
+        camera, kill_event = self.run_stream([
+            self.refused(),
+            requests.exceptions.ConnectionError("connection refused"),
+            self.refused()])
+
+        self.assertTrue(camera.stream_auth_failed)
+        self.assertEqual(self.waits(kill_event)[-1], STREAM_AUTH_RETRY_INTERVAL)
+
+    def test_a_watchdog_reset_starts_no_grace(self):
+        """A reset of a quiet stream says nothing about the device."""
+        reset_event = threading.Event()
+        reset_event.set()
+        camera, kill_event = self.run_stream(
+            [requests.exceptions.ReadTimeout("read timed out"),
+             self.refused(), self.refused()],
+            reset_event=reset_event)
+
+        self.assertTrue(camera.stream_auth_failed)
+        self.assertEqual(self.waits(kill_event)[-1], STREAM_AUTH_RETRY_INTERVAL)
+
+
+class StreamLockoutTestCase(_StreamRunner, unittest.TestCase):
+    """A Hikvision device that has locked the user out says so in its 401,
+    and for how long. The stream waits that out."""
+
+    LOCKED = (b'<?xml version="1.0" encoding="UTF-8"?>\n'
+              b'<userCheck>\n<statusValue>401</statusValue>\n'
+              b'<statusString>Unauthorized</statusString>\n'
+              b'<lockStatus>lock</lockStatus>\n<unlockTime>%d</unlockTime>\n'
+              b'<retryLoginTime>0</retryLoginTime>\n</userCheck>\n')
+
+    def test_waits_until_the_lock_ends(self):
+        with self.assertLogs("pyhik.hikvision", level=logging.WARNING) as logs:
+            camera, kill_event = self.run_stream([
+                self.refused(self.LOCKED % 600), self.refused(self.LOCKED % 120)])
+
+        self.assertEqual(self.waits(kill_event), [5, 600, 5, 120])
+        self.assertTrue(any("locked out" in line for line in logs.output))
+        # A lockout is not proof that the credentials are wrong.
+        self.assertFalse(camera.stream_auth_failed)
+
+    def test_a_lock_of_unknown_length_waits_the_long_interval(self):
+        _, kill_event = self.run_stream([
+            self.refused(b"<userCheck><lockStatus>lock</lockStatus></userCheck>")])
+
+        self.assertEqual(self.waits(kill_event), [5, STREAM_AUTH_RETRY_INTERVAL])
+
+    def test_a_long_lock_waits_no_longer_than_the_long_interval(self):
+        _, kill_event = self.run_stream([self.refused(self.LOCKED % 86400)])
+
+        self.assertEqual(self.waits(kill_event), [5, STREAM_AUTH_RETRY_INTERVAL])
+
+    def test_an_unlocked_user_check_is_an_ordinary_refusal(self):
+        unlocked = (b"<userCheck><lockStatus>unlock</lockStatus>"
+                    b"<unlockTime>0</unlockTime><retryLoginTime>4</retryLoginTime>"
+                    b"</userCheck>")
+        camera, kill_event = self.run_stream([
+            self.refused(unlocked), self.refused(unlocked)])
+
+        self.assertTrue(camera.stream_auth_failed)
+        self.assertEqual(self.waits(kill_event)[-1], STREAM_AUTH_RETRY_INTERVAL)
+
+
 class StreamConnectedTestCase(unittest.TestCase):
     def test_state_changes_notify_every_callback_once(self):
         camera = make_camera({"VMD": [1], "tamperdetection": [1]})
@@ -1612,6 +1933,19 @@ class MotionDetectionUnsupportedTestCase(unittest.TestCase):
 
         self.assertIsNone(camera.current_motion_detection_state)
 
+    def test_switching_it_is_an_error_not_a_crash(self):
+        camera = self._camera_answering(
+            '<SomeOtherDocument '
+            'xmlns="http://www.hikvision.com/ver20/XMLSchema"/>')
+
+        for switch in (camera.enable_motion_detection,
+                       camera.disable_motion_detection):
+            with self.subTest(switch=switch.__name__):
+                with self.assertLogs("pyhik.hikvision", "ERROR"):
+                    switch()
+                camera.hik_request.put.assert_not_called()
+                self.assertIsNone(camera.current_motion_detection_state)
+
     def test_response_that_is_not_xml(self):
         with self.assertNoLogs("pyhik.hikvision", level=logging.ERROR):
             camera = self._camera_answering("not xml at all")
@@ -1769,10 +2103,9 @@ class NamespaceTestCase(unittest.TestCase):
     def test_device_info_retries_have_a_timeout(self):
         camera = make_camera()
         camera.hik_request = MagicMock()
-        unauthorized = MagicMock(status_code=requests.codes.unauthorized)
         not_found = MagicMock(status_code=requests.codes.not_found)
         camera.hik_request.get.side_effect = [
-            unauthorized, not_found, ok_response(
+            not_found, ok_response(
                 '<DeviceInfo><deviceID>12345678901</deviceID></DeviceInfo>')]
 
         camera.get_device_info()
@@ -1917,7 +2250,7 @@ class DeviceIdTestCase(unittest.TestCase):
 # A door station's JSON alert stream (#148), with its malformed multipart
 # framing kept: stray part headers and boundaries run together.
 JSON_STREAM = (Path(__file__).parent / "fixtures"
-               / "alert_stream_json-VDM10.txt").read_bytes()
+               / "devices" / "VDM10-VM-POE-2.0-V3.7.1" / "alert_stream_json-VDM10.txt").read_bytes()
 
 
 def stream_once(camera, lines):
