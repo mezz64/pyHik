@@ -1,5 +1,6 @@
 """Tests for python -m pyhik dump."""
 
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -211,6 +212,69 @@ class TestCamera(DumpTestCase):
         routes["/ISAPI/Image/channels"] = (200, channel_list("1", "2"))
         self.run_dump(FakeClient(routes), channels=["1"])
         self.assertNotIn("image_values-DS-2CD2385G1-I-ch2.xml", self.files())
+
+
+class TestNewFolder(unittest.TestCase):
+    """Without --output, the folder is named as the test fixtures' folders are."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(tmp.name)
+
+    def folders(self):
+        return sorted(path.name for path in Path(".").iterdir())
+
+    def run_dump(self, info=None, routes=None):
+        messages = []
+        code = dump(FakeClient(routes or camera_routes(info)), log=messages.append)
+        return code, messages
+
+    def test_named_after_the_model_and_the_firmware(self):
+        code, messages = self.run_dump()
+        self.assertEqual(code, EXIT_OK)
+        self.assertEqual(self.folders(), ["DS-2CD2385G1-I-V5.6.3"])
+        self.assertTrue((Path(self.folders()[0]) / "device-DS-2CD2385G1-I.txt").is_file())
+        self.assertTrue(any(str(Path(self.folders()[0]).resolve()) in message for message in messages))
+
+    def test_an_earlier_dump_is_not_written_over(self):
+        self.run_dump()
+        earlier = Path("DS-2CD2385G1-I-V5.6.3") / "device-DS-2CD2385G1-I.txt"
+        earlier.write_text("earlier", encoding="utf-8")
+        self.run_dump()
+        self.run_dump()
+        self.assertEqual(self.folders(), [
+            "DS-2CD2385G1-I-V5.6.3", "DS-2CD2385G1-I-V5.6.3-2", "DS-2CD2385G1-I-V5.6.3-3"])
+        self.assertEqual(earlier.read_text(encoding="utf-8"), "earlier")
+
+    def test_what_a_folder_name_cannot_hold_is_replaced(self):
+        self.run_dump(device_info(model=b"DS/2CD 2385").replace(b"V5.6.3", b"V5.6.3 build:1"))
+        self.assertEqual(self.folders(), ["DS_2CD_2385-V5.6.3_build_1"])
+
+    def test_without_a_firmware(self):
+        self.run_dump(device_info().replace(b"<firmwareVersion>V5.6.3</firmwareVersion>", b""))
+        self.assertEqual(self.folders(), ["DS-2CD2385G1-I-firmware-unknown"])
+
+    def test_without_a_model_it_has_the_time(self):
+        routes = camera_routes()
+        routes["/ISAPI/System/deviceInfo"] = (403, b"")
+        self.run_dump(routes=routes)
+        [name] = self.folders()
+        self.assertRegex(name, r"^pyhik-dump-\d{8}-\d{6}$")
+
+    def test_a_rejected_login_makes_no_folder(self):
+        code, _ = self.run_dump(routes={"/ISAPI/System/deviceInfo": (401, b"")})
+        self.assertEqual(code, EXIT_FAILED)
+        self.assertEqual(self.folders(), [])
+
+    def test_the_command_uses_it_without_output(self):
+        env = {"CAMERA_HOST": "192.168.1.64", "CAMERA_PASSWORD": "secret"}
+        with patch.dict("os.environ", env, clear=True), patch("builtins.print"), \
+                patch.object(dump_module.sys.stdin, "isatty", return_value=False), \
+                patch.object(dump_module, "ISAPIClient", return_value=FakeClient(camera_routes())):
+            self.assertEqual(main([]), EXIT_OK)
+        self.assertEqual(self.folders(), ["DS-2CD2385G1-I-V5.6.3"])
 
 
 class TestNvr(DumpTestCase):

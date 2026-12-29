@@ -79,11 +79,11 @@ or for each camera behind an NVR, the image capabilities and current values docu
 exactly as the device sends them, plus the channel list. Only read requests are sent;
 nothing on the device is changed.
 
-The files go to a new folder in the current directory, named after the device and the time,
-for example:
+The files go to a new folder in the current directory, named after the device's model and
+firmware, for example:
 
 ```
-pyhik-dump-192.168.1.64-20261028-213000/
+DS-2CD2385G1-I-V5.6.3/
   device-DS-2CD2385G1-I.txt                    model, device type, firmware (no serial number, MAC address or device name)
   image_channels_list-DS-2CD2385G1-I.xml       the channel list
   image_capabilities-DS-2CD2385G1-I-ch1.xml    what each setting accepts
@@ -94,7 +94,8 @@ An NVR gives one capabilities and one values file per camera (`-ch1`, `-ch2`, ..
 after the NVR's model. These documents do not say which camera they are, so for an NVR
 `device-<model>.txt` also lists the model and firmware of the camera on each channel, from
 the NVR's camera list (only those two are read from it: it also holds addresses and
-passwords). The full path of the folder is printed at the end.
+passwords). The full path of the folder is printed at the end. When there is a folder with
+that name already, the new one ends in `-2`, `-3`, ...
 
 For a problem with events (motion, line crossing, a door station's calls, ...), add:
 
