@@ -1,0 +1,9 @@
+# Read by setup.py as install_requires.
+requests>=2.20.0
+# HTTPResponse.read1(), used to read the event stream.
+urllib3>=2.2
+xmltodict>=0.13.0
+
+# Optional:
+# aiohttp             async recording downloads
+# PyDispatcher        legacy dispatcher event signals

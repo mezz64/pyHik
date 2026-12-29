@@ -221,18 +221,14 @@ def read_stream(stream: bytes, camera: Any = None) -> Tuple[Any, List[ET.Element
     Returns the camera, the events it handled, and whether it tried to reconnect,
     which it does when something in the stream makes it fail.
     """
-    from test.test_hikvision import make_camera
+    from test.test_hikvision import make_camera, stream_response
 
     if camera is None:
         camera = make_camera()
     kill_event = _StopOnReconnect()
 
-    def iter_lines():
-        yield from stream.splitlines()
-        kill_event.set()
-
     camera.hik_request_stream = MagicMock()
-    camera.hik_request_stream.get.return_value = MagicMock(status_code=200, iter_lines=iter_lines)
+    camera.hik_request_stream.get.return_value = stream_response([stream], at_end=kill_event.set)
     camera.watchdog = MagicMock()
     with patch.object(camera, "process_stream", wraps=camera.process_stream) as process:
         camera.alert_stream(threading.Event(), kill_event)
