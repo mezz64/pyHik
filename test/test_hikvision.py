@@ -813,6 +813,56 @@ def make_camera(triggers=None):
         return HikCamera(host="localhost")
 
 
+class DeviceInfoLoggingTestCase(unittest.TestCase):
+    """A device asked for its information again and again does not fill the log."""
+
+    OFFLINE = requests.exceptions.ConnectionError("no route")
+    REFUSED = MagicMock(status_code=401)
+    NOT_XML = MagicMock(status_code=200, text="<html><br>login")
+    ANSWER = MagicMock(
+        status_code=200, text="<DeviceInfo><model>DS-X</model></DeviceInfo>")
+
+    def levels(self, camera, *answers):
+        """The level of what each answer logs, one record at most for each."""
+        found = []
+        for answer in answers:
+            camera.hik_request.get.side_effect = [answer]
+            with self.assertLogs("pyhik.hikvision", logging.DEBUG) as logged:
+                logging.getLogger("pyhik.hikvision").debug("end")
+                info = camera.get_device_info()
+            self.assertEqual(info, {"model": "DS-X"} if answer is self.ANSWER else None)
+            records = [r for r in logged.records if r.getMessage() != "end"]
+            self.assertLessEqual(len(records), 1)
+            found.append(records[0].levelname if records else None)
+        return found
+
+    def test_a_problem_is_an_error_once(self):
+        for name in ("OFFLINE", "REFUSED", "NOT_XML"):
+            with self.subTest(name):
+                answer = getattr(self, name)
+                self.assertEqual(self.levels(make_camera(), answer, answer, answer),
+                                 ["ERROR", "DEBUG", "DEBUG"])
+
+    def test_it_is_an_error_again_after_the_device_answered(self):
+        self.assertEqual(
+            self.levels(make_camera(), self.OFFLINE, self.OFFLINE, self.ANSWER, self.OFFLINE),
+            ["ERROR", "DEBUG", None, "ERROR"])
+
+    def test_another_problem_is_an_error_too(self):
+        self.assertEqual(
+            self.levels(make_camera(), self.OFFLINE, self.REFUSED, self.OFFLINE, self.REFUSED),
+            ["ERROR", "ERROR", "DEBUG", "DEBUG"])
+
+    def test_each_camera_logs_its_own(self):
+        self.levels(make_camera(), self.OFFLINE)
+        self.assertEqual(self.levels(make_camera(), self.OFFLINE), ["ERROR"])
+
+    def test_auth_failed_is_set_every_time(self):
+        camera = make_camera()
+        self.levels(camera, self.REFUSED, self.REFUSED)
+        self.assertTrue(camera.auth_failed)
+
+
 class SharedSnapshotTestCase(unittest.TestCase):
     """A snapshot asked for while its channel's picture is taken shares it.
 
