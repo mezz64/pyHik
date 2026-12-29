@@ -28,6 +28,7 @@ import threading
 import time
 import requests
 from requests.auth import HTTPDigestAuth
+import urllib3
 
 # Make pydispatcher optional to support legacy implentations
 # New usage should implement the event_callback
@@ -45,6 +46,7 @@ from pyhik.constants import (
     STREAM_AUTH_RETRY_INTERVAL, STREAM_AUTH_GRACE, STREAM_EMPTY_PAUSE,
     CHANNEL_NAMES, ID_TYPES,
     VALID_NOTIFICATION_METHODS, TRIGGERS_CAP_SUFFIX, TRIGGERS_CAP_EVENTS,
+    STREAM_READ_SIZE,
     __version__)
 
 # Register the default namespace to avoid ns0: prefixes in serialized XML
@@ -66,6 +68,9 @@ UNTYPED_PACKET_LOG_LIMIT = 1000
 # few hundred; anything longer is not an event (e.g. binary picture data whose
 # line happens to start with '{') and is dropped.
 JSON_PART_LIMIT = 65536
+
+# The tag that ends an XML event.
+_EVENT_END_TAG = b'</EventNotificationAlert>'
 
 # JSON keys that can be used as XML element names as they are.
 _XML_NAME = re.compile(r'^[A-Za-z_][\w.-]*$')
@@ -108,6 +113,58 @@ def json_event_to_element(text):
     root = ET.Element('EventNotificationAlert')
     add(root, data)
     return root
+
+
+def _stream_lines(response):
+    """Yield the lines of the event stream as soon as they arrive.
+
+    requests' iter_lines() reads in 512 byte blocks and waits for each block to
+    fill. On a device that does not use chunked transfer encoding, the end of
+    an event then sat in a part filled block until the next event pushed more
+    data through, which delayed events on quiet devices (#134). read1() returns
+    whatever has arrived instead.
+
+    Lines come without their line break, as from iter_lines(). A line that can
+    end an event (see _can_end_event) is handed on before its line break
+    arrives: a device may send the break only with the next part. The rest of
+    such a line, if more of it comes, follows as a line of its own.
+
+    On a well formed stream the reader sees the same text either way, as it
+    puts an event's lines back together without separators. On a malformed one,
+    where something follows the end tag on the same line, what the reader makes
+    of that line can depend on where a read ended: the event before it may be
+    handled when iter_lines() would have dropped it.
+    """
+    pending = b''
+    while True:
+        data = response.raw.read1(STREAM_READ_SIZE, decode_content=True)
+        if not data:
+            # b'' at the end of the stream; None once it is closed.
+            break
+        lines = (pending + data).splitlines(keepends=True)
+        pending = b''
+        if not lines[-1].endswith((b'\r', b'\n')):
+            pending = lines.pop()
+            if _can_end_event(pending):
+                lines.append(pending)
+                pending = b''
+        for line in lines:
+            yield line.rstrip(b'\r\n')
+    if pending:
+        yield pending
+
+
+def _can_end_event(line):
+    """Whether a line, as far as it has arrived, can be the last of an event.
+
+    An XML event ends with its end tag. A JSON event ends with a line that is
+    only a closing brace, as devices print it, or is a whole object on one
+    line. A brace at the end of any other line, such as in the text of an XML
+    element, does not count: handed on early, it would split the line in two.
+    """
+    stripped = line.strip()
+    return (stripped.endswith(_EVENT_END_TAG) or stripped == b'}'
+            or (stripped.startswith(b'{') and stripped.endswith(b'}')))
 
 
 class _StreamCredentialsRefused(Exception):
@@ -323,6 +380,9 @@ class HikCamera(object):
         # Root tags of eventType-less packets already logged, so a device
         # that sends them every second does not flood a debug log.
         self._logged_untyped_tags = set()
+        # The deviceInfo problems already logged as errors since the device last
+        # gave its information. See _log_device_info_problem.
+        self._logged_info_problems = set()
 
         # One authentication for both sessions, so that they agree on the
         # scheme: it starts with Basic and follows the device whenever a 401
@@ -776,8 +836,24 @@ class HikCamera(object):
 
         self.get_motion_detection()
 
+    def _log_device_info_problem(self, problem, message, *args):
+        """Log a deviceInfo problem: as an error once, then for debugging only.
+
+        A consumer can ask for deviceInfo regularly to see whether the device
+        answers, and one that stays offline would fill the log. Each kind of
+        problem is an error again once the device has given its information.
+        """
+        level = (logging.DEBUG if problem in self._logged_info_problems
+                 else logging.ERROR)
+        self._logged_info_problems.add(problem)
+        _LOGGING.log(level, message, *args)
+
     def get_device_info(self):
-        """Parse deviceInfo into dictionary."""
+        """Parse deviceInfo into dictionary.
+
+        Returns None when the device does not give it. The reason is logged as
+        an error the first time, and for debugging only while it stays so.
+        """
         device_info = {}
         url = '%s/ISAPI/System/deviceInfo' % self.root_url
         self.auth_failed = False
@@ -796,11 +872,12 @@ class HikCamera(object):
 
         except (requests.exceptions.RequestException,
                 requests.exceptions.ConnectionError) as err:
-            _LOGGING.error('Unable to fetch deviceInfo, error: %s', err)
+            self._log_device_info_problem(
+                'request', 'Unable to fetch deviceInfo, error: %s', err)
             return None
 
         if response.status_code == requests.codes.unauthorized:
-            _LOGGING.error('Authentication failed')
+            self._log_device_info_problem('login', 'Authentication failed')
             self.auth_failed = True
             return None
 
@@ -816,12 +893,14 @@ class HikCamera(object):
                 tag = item.tag.rpartition('}')[2]
                 device_info[tag] = item.text
 
+            self._logged_info_problems.clear()
             return device_info
 
         except (AttributeError, ET.ParseError) as err:
             # A 200 that is not XML: a login page, a proxy, not a Hikvision device.
-            _LOGGING.error('Entire response: %s', response.text)
-            _LOGGING.error('There was a problem: %s', err)
+            self._log_device_info_problem(
+                'document', 'There was a problem: %s. Entire response: %s',
+                err, response.text)
             return None
 
     def get_event_triggers(self, notification_methods=None):
@@ -1086,7 +1165,7 @@ class HikCamera(object):
                     connected_at = time.monotonic()
                     got_event = False
 
-                for line in stream.iter_lines():
+                for line in _stream_lines(stream):
                     # _LOGGING.debug('Processing line from %s', self.name)
                     # filter out keep-alive new lines
                     if line:
@@ -1168,9 +1247,11 @@ class HikCamera(object):
             # surfaces. Anything not caught here kills the stream thread and
             # events stop for good until the integration is reloaded.
             # A 401 goes through here too, so that it gets the same cleanup
-            # as any other failure; only its backoff differs.
+            # as any other failure; only its backoff differs. Reading
+            # stream.raw raises urllib3's errors, not requests' wrappers.
             except (_StreamCredentialsRefused, ValueError,
-                    requests.exceptions.RequestException) as err:
+                    requests.exceptions.RequestException,
+                    urllib3.exceptions.HTTPError) as err:
                 fail_count += 1
                 watchdog_reset = reset_event.is_set()
                 reset_event.clear()

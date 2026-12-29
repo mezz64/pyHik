@@ -43,9 +43,9 @@ camera on each channel.
 
 ## Add the files yourself
 
-Put the folder `python -m pyhik dump` wrote in `test/fixtures/devices/`, renamed to
-`<model>-<firmware>` (for example `DS-2CD2385G1-I-V5.6.3`), and open a pull request. Keep
-the files in it as the dump saved them, names included:
+Put the folder `python -m pyhik dump` wrote in `test/fixtures/devices/`, and open a pull
+request. The dump names it `<model>-<firmware>` (for example `DS-2CD2385G1-I-V5.6.3`): name
+it so if you used `--output`. Keep the files in it as the dump saved them, names included:
 
 | File | What it is |
 |---|---|

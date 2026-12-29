@@ -1,0 +1,59 @@
+{
+  "device": {
+    "type": "CAM",
+    "model": "DS-2CD2385G1-I",
+    "firmware": "V5.6.821",
+    "build": "build 260330",
+    "motion_detection": true,
+    "channels": [
+      1
+    ]
+  },
+  "sensors": [
+    "Attended Baggage on channel 1",
+    "Disk Error on channel 1",
+    "Field Detection on channel 1",
+    "Illegal Access on channel 1",
+    "Line Crossing on channel 1",
+    "Motion on channel 1",
+    "Scene Change Detection on channel 1",
+    "Tamper Detection on channel 1",
+    "Video Mismatch on channel 1"
+  ],
+  "streams": {
+    "alert_stream-DS-2CD2385G1-I.txt": {
+      "events": 45,
+      "outcomes": {
+        "Field Detection on channel 1": 7,
+        "Line Crossing on channel 1": 7,
+        "Motion on channel 1": 7,
+        "keep-alive on channel 1": 24
+      },
+      "changes": [
+        "Field Detection on channel 1: active",
+        "Motion on channel 1: active",
+        "Line Crossing on channel 1: active",
+        "Field Detection on channel 1: inactive",
+        "Motion on channel 1: inactive",
+        "Line Crossing on channel 1: inactive"
+      ],
+      "final": {
+        "Field Detection on channel 1": {
+          "active": false,
+          "count": 14,
+          "target": null
+        },
+        "Line Crossing on channel 1": {
+          "active": false,
+          "count": 21,
+          "target": null
+        },
+        "Motion on channel 1": {
+          "active": false,
+          "count": 19,
+          "target": null
+        }
+      }
+    }
+  }
+}
