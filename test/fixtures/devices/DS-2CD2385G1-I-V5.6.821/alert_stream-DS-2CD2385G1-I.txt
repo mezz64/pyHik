@@ -1,0 +1,1317 @@
+--boundary
+Content-Type: application/xml; charset="UTF-8"
+Content-Length: 840
+
+<EventNotificationAlert version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<ipAddress>REDACTED</ipAddress>
+<portNo>80</portNo>
+<protocol>HTTP</protocol>
+<macAddress>REDACTED</macAddress>
+<channelID>1</channelID>
+<dateTime>2026-12-28T07:27:32-5:00</dateTime>
+<activePostCount>0</activePostCount>
+<eventType>videoloss</eventType>
+<eventState>inactive</eventState>
+<eventDescription>videoloss alarm</eventDescription>
+<channelName>REDACTED</channelName>
+<Extensions version="1.0" xmlns="urn:psialliance-org">
+<serialNumber xmlns="urn:selfextension:psiaext-ver10-xsd">REDACTED</serialNumber>
+<eventPush xmlns="urn:selfextension:psiaext-ver10-xsd">IO&amp;&amp;DS-2CD2385G1-I20190319AAWRD00907134,2026-12-28T07:27:32-5:00,1.0</eventPush>
+</Extensions>
+</EventNotificationAlert>
+--boundary
+Content-Type: application/xml; charset="UTF-8"
+Content-Length: 840
+
+<EventNotificationAlert version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<ipAddress>REDACTED</ipAddress>
+<portNo>80</portNo>
+<protocol>HTTP</protocol>
+<macAddress>REDACTED</macAddress>
+<channelID>1</channelID>
+<dateTime>2026-12-28T07:27:42-5:00</dateTime>
+<activePostCount>0</activePostCount>
+<eventType>videoloss</eventType>
+<eventState>inactive</eventState>
+<eventDescription>videoloss alarm</eventDescription>
+<channelName>REDACTED</channelName>
+<Extensions version="1.0" xmlns="urn:psialliance-org">
+<serialNumber xmlns="urn:selfextension:psiaext-ver10-xsd">REDACTED</serialNumber>
+<eventPush xmlns="urn:selfextension:psiaext-ver10-xsd">IO&amp;&amp;DS-2CD2385G1-I20190319AAWRD00907134,2026-12-28T07:27:42-5:00,1.0</eventPush>
+</Extensions>
+</EventNotificationAlert>
+--boundary
+Content-Type: application/xml; charset="UTF-8"
+Content-Length: 840
+
+<EventNotificationAlert version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<ipAddress>REDACTED</ipAddress>
+<portNo>80</portNo>
+<protocol>HTTP</protocol>
+<macAddress>REDACTED</macAddress>
+<channelID>1</channelID>
+<dateTime>2026-12-28T07:27:52-5:00</dateTime>
+<activePostCount>0</activePostCount>
+<eventType>videoloss</eventType>
+<eventState>inactive</eventState>
+<eventDescription>videoloss alarm</eventDescription>
+<channelName>REDACTED</channelName>
+<Extensions version="1.0" xmlns="urn:psialliance-org">
+<serialNumber xmlns="urn:selfextension:psiaext-ver10-xsd">REDACTED</serialNumber>
+<eventPush xmlns="urn:selfextension:psiaext-ver10-xsd">IO&amp;&amp;DS-2CD2385G1-I20190319AAWRD00907134,2026-12-28T07:27:52-5:00,1.0</eventPush>
+</Extensions>
+</EventNotificationAlert>
+--boundary
+Content-Type: application/xml; charset="UTF-8"
+Content-Length: 840
+
+<EventNotificationAlert version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<ipAddress>REDACTED</ipAddress>
+<portNo>80</portNo>
+<protocol>HTTP</protocol>
+<macAddress>REDACTED</macAddress>
+<channelID>1</channelID>
+<dateTime>2026-12-28T07:28:02-5:00</dateTime>
+<activePostCount>0</activePostCount>
+<eventType>videoloss</eventType>
+<eventState>inactive</eventState>
+<eventDescription>videoloss alarm</eventDescription>
+<channelName>REDACTED</channelName>
+<Extensions version="1.0" xmlns="urn:psialliance-org">
+<serialNumber xmlns="urn:selfextension:psiaext-ver10-xsd">REDACTED</serialNumber>
+<eventPush xmlns="urn:selfextension:psiaext-ver10-xsd">IO&amp;&amp;DS-2CD2385G1-I20190319AAWRD00907134,2026-12-28T07:28:02-5:00,1.0</eventPush>
+</Extensions>
+</EventNotificationAlert>
+--boundary
+Content-Type: application/xml; charset="UTF-8"
+Content-Length: 840
+
+<EventNotificationAlert version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<ipAddress>REDACTED</ipAddress>
+<portNo>80</portNo>
+<protocol>HTTP</protocol>
+<macAddress>REDACTED</macAddress>
+<channelID>1</channelID>
+<dateTime>2026-12-28T07:28:12-5:00</dateTime>
+<activePostCount>0</activePostCount>
+<eventType>videoloss</eventType>
+<eventState>inactive</eventState>
+<eventDescription>videoloss alarm</eventDescription>
+<channelName>REDACTED</channelName>
+<Extensions version="1.0" xmlns="urn:psialliance-org">
+<serialNumber xmlns="urn:selfextension:psiaext-ver10-xsd">REDACTED</serialNumber>
+<eventPush xmlns="urn:selfextension:psiaext-ver10-xsd">IO&amp;&amp;DS-2CD2385G1-I20190319AAWRD00907134,2026-12-28T07:28:12-5:00,1.0</eventPush>
+</Extensions>
+</EventNotificationAlert>
+--boundary
+Content-Type: application/xml; charset="UTF-8"
+Content-Length: 840
+
+<EventNotificationAlert version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<ipAddress>REDACTED</ipAddress>
+<portNo>80</portNo>
+<protocol>HTTP</protocol>
+<macAddress>REDACTED</macAddress>
+<channelID>1</channelID>
+<dateTime>2026-12-28T07:28:22-5:00</dateTime>
+<activePostCount>0</activePostCount>
+<eventType>videoloss</eventType>
+<eventState>inactive</eventState>
+<eventDescription>videoloss alarm</eventDescription>
+<channelName>REDACTED</channelName>
+<Extensions version="1.0" xmlns="urn:psialliance-org">
+<serialNumber xmlns="urn:selfextension:psiaext-ver10-xsd">REDACTED</serialNumber>
+<eventPush xmlns="urn:selfextension:psiaext-ver10-xsd">IO&amp;&amp;DS-2CD2385G1-I20190319AAWRD00907134,2026-12-28T07:28:22-5:00,1.0</eventPush>
+</Extensions>
+</EventNotificationAlert>
+--boundary
+Content-Type: application/xml; charset="UTF-8"
+Content-Length: 840
+
+<EventNotificationAlert version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<ipAddress>REDACTED</ipAddress>
+<portNo>80</portNo>
+<protocol>HTTP</protocol>
+<macAddress>REDACTED</macAddress>
+<channelID>1</channelID>
+<dateTime>2026-12-28T07:28:31-5:00</dateTime>
+<activePostCount>0</activePostCount>
+<eventType>videoloss</eventType>
+<eventState>inactive</eventState>
+<eventDescription>videoloss alarm</eventDescription>
+<channelName>REDACTED</channelName>
+<Extensions version="1.0" xmlns="urn:psialliance-org">
+<serialNumber xmlns="urn:selfextension:psiaext-ver10-xsd">REDACTED</serialNumber>
+<eventPush xmlns="urn:selfextension:psiaext-ver10-xsd">IO&amp;&amp;DS-2CD2385G1-I20190319AAWRD00907134,2026-12-28T07:28:31-5:00,1.0</eventPush>
+</Extensions>
+</EventNotificationAlert>
+--boundary
+Content-Type: application/xml; charset="UTF-8"
+Content-Length: 848
+
+<EventNotificationAlert version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<ipAddress>REDACTED</ipAddress>
+<portNo>80</portNo>
+<protocol>HTTP</protocol>
+<macAddress>REDACTED</macAddress>
+<channelID>1</channelID>
+<dateTime>2026-12-28T07:28:34-5:00</dateTime>
+<activePostCount>1</activePostCount>
+<eventType>fielddetection</eventType>
+<eventState>active</eventState>
+<eventDescription>fielddetection alarm</eventDescription>
+<channelName>REDACTED</channelName>
+<Extensions version="1.0" xmlns="urn:psialliance-org">
+<serialNumber xmlns="urn:selfextension:psiaext-ver10-xsd">REDACTED</serialNumber>
+<eventPush xmlns="urn:selfextension:psiaext-ver10-xsd">IO&amp;&amp;DS-2CD2385G1-I20190319AAWRD00907134,2026-12-28T07:28:34-5:00,1.0</eventPush>
+</Extensions>
+</EventNotificationAlert>
+--boundary
+Content-Type: application/xml; charset="UTF-8"
+Content-Length: 848
+
+<EventNotificationAlert version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<ipAddress>REDACTED</ipAddress>
+<portNo>80</portNo>
+<protocol>HTTP</protocol>
+<macAddress>REDACTED</macAddress>
+<channelID>1</channelID>
+<dateTime>2026-12-28T07:28:36-5:00</dateTime>
+<activePostCount>2</activePostCount>
+<eventType>fielddetection</eventType>
+<eventState>active</eventState>
+<eventDescription>fielddetection alarm</eventDescription>
+<channelName>REDACTED</channelName>
+<Extensions version="1.0" xmlns="urn:psialliance-org">
+<serialNumber xmlns="urn:selfextension:psiaext-ver10-xsd">REDACTED</serialNumber>
+<eventPush xmlns="urn:selfextension:psiaext-ver10-xsd">IO&amp;&amp;DS-2CD2385G1-I20190319AAWRD00907134,2026-12-28T07:28:36-5:00,1.0</eventPush>
+</Extensions>
+</EventNotificationAlert>
+--boundary
+Content-Type: application/xml; charset="UTF-8"
+Content-Length: 1982
+
+<EventNotificationAlert version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<ipAddress>REDACTED</ipAddress>
+<portNo>80</portNo>
+<protocol>HTTP</protocol>
+<macAddress>REDACTED</macAddress>
+<channelID>1</channelID>
+<dateTime>2026-12-28T07:28:36-5:00</dateTime>
+<activePostCount>3</activePostCount>
+<eventType>VMD</eventType>
+<eventState>active</eventState>
+<eventDescription>Motion alarm</eventDescription>
+<DetectionRegionList>
+<DetectionRegionEntry>
+<regionID>1</regionID>
+<sensitivityLevel>70</sensitivityLevel>
+<RegionCoordinatesList>
+<RegionCoordinates>
+<positionX>21</positionX>
+<positionY>28</positionY>
+</RegionCoordinates>
+<RegionCoordinates>
+<positionX>983</positionX>
+<positionY>28</positionY>
+</RegionCoordinates>
+<RegionCoordinates>
+<positionX>983</positionX>
+<positionY>686</positionY>
+</RegionCoordinates>
+<RegionCoordinates>
+<positionX>21</positionX>
+<positionY>686</positionY>
+</RegionCoordinates>
+</RegionCoordinatesList>
+</DetectionRegionEntry>
+<DetectionRegionEntry>
+<regionID>3</regionID>
+<sensitivityLevel>56</sensitivityLevel>
+<RegionCoordinatesList>
+<RegionCoordinates>
+<positionX>184</positionX>
+<positionY>74</positionY>
+</RegionCoordinates>
+<RegionCoordinates>
+<positionX>905</positionX>
+<positionY>74</positionY>
+</RegionCoordinates>
+<RegionCoordinates>
+<positionX>905</positionX>
+<positionY>605</positionY>
+</RegionCoordinates>
+<RegionCoordinates>
+<positionX>184</positionX>
+<positionY>605</positionY>
+</RegionCoordinates>
+</RegionCoordinatesList>
+</DetectionRegionEntry>
+</DetectionRegionList>
+<channelName>REDACTED</channelName>
+<Extensions version="1.0" xmlns="urn:psialliance-org">
+<serialNumber xmlns="urn:selfextension:psiaext-ver10-xsd">REDACTED</serialNumber>
+<eventPush xmlns="urn:selfextension:psiaext-ver10-xsd">DS-2CD2385G1-I20190319AAWRD00907134,2026-12-28T07:28:36-5:00,0,1.0</eventPush>
+</Extensions>
+</EventNotificationAlert>
+--boundary
+Content-Type: application/xml; charset="UTF-8"
+Content-Length: 848
+
+<EventNotificationAlert version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<ipAddress>REDACTED</ipAddress>
+<portNo>80</portNo>
+<protocol>HTTP</protocol>
+<macAddress>REDACTED</macAddress>
+<channelID>1</channelID>
+<dateTime>2026-12-28T07:28:36-5:00</dateTime>
+<activePostCount>4</activePostCount>
+<eventType>fielddetection</eventType>
+<eventState>active</eventState>
+<eventDescription>fielddetection alarm</eventDescription>
+<channelName>REDACTED</channelName>
+<Extensions version="1.0" xmlns="urn:psialliance-org">
+<serialNumber xmlns="urn:selfextension:psiaext-ver10-xsd">REDACTED</serialNumber>
+<eventPush xmlns="urn:selfextension:psiaext-ver10-xsd">IO&amp;&amp;DS-2CD2385G1-I20190319AAWRD00907134,2026-12-28T07:28:36-5:00,1.0</eventPush>
+</Extensions>
+</EventNotificationAlert>
+--boundary
+Content-Type: application/xml; charset="UTF-8"
+Content-Length: 1982
+
+<EventNotificationAlert version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<ipAddress>REDACTED</ipAddress>
+<portNo>80</portNo>
+<protocol>HTTP</protocol>
+<macAddress>REDACTED</macAddress>
+<channelID>1</channelID>
+<dateTime>2026-12-28T07:28:37-5:00</dateTime>
+<activePostCount>5</activePostCount>
+<eventType>VMD</eventType>
+<eventState>active</eventState>
+<eventDescription>Motion alarm</eventDescription>
+<DetectionRegionList>
+<DetectionRegionEntry>
+<regionID>1</regionID>
+<sensitivityLevel>70</sensitivityLevel>
+<RegionCoordinatesList>
+<RegionCoordinates>
+<positionX>21</positionX>
+<positionY>28</positionY>
+</RegionCoordinates>
+<RegionCoordinates>
+<positionX>983</positionX>
+<positionY>28</positionY>
+</RegionCoordinates>
+<RegionCoordinates>
+<positionX>983</positionX>
+<positionY>686</positionY>
+</RegionCoordinates>
+<RegionCoordinates>
+<positionX>21</positionX>
+<positionY>686</positionY>
+</RegionCoordinates>
+</RegionCoordinatesList>
+</DetectionRegionEntry>
+<DetectionRegionEntry>
+<regionID>3</regionID>
+<sensitivityLevel>56</sensitivityLevel>
+<RegionCoordinatesList>
+<RegionCoordinates>
+<positionX>184</positionX>
+<positionY>74</positionY>
+</RegionCoordinates>
+<RegionCoordinates>
+<positionX>905</positionX>
+<positionY>74</positionY>
+</RegionCoordinates>
+<RegionCoordinates>
+<positionX>905</positionX>
+<positionY>605</positionY>
+</RegionCoordinates>
+<RegionCoordinates>
+<positionX>184</positionX>
+<positionY>605</positionY>
+</RegionCoordinates>
+</RegionCoordinatesList>
+</DetectionRegionEntry>
+</DetectionRegionList>
+<channelName>REDACTED</channelName>
+<Extensions version="1.0" xmlns="urn:psialliance-org">
+<serialNumber xmlns="urn:selfextension:psiaext-ver10-xsd">REDACTED</serialNumber>
+<eventPush xmlns="urn:selfextension:psiaext-ver10-xsd">DS-2CD2385G1-I20190319AAWRD00907134,2026-12-28T07:28:37-5:00,0,1.0</eventPush>
+</Extensions>
+</EventNotificationAlert>
+--boundary
+Content-Type: application/xml; charset="UTF-8"
+Content-Length: 1256
+
+<EventNotificationAlert version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<ipAddress>REDACTED</ipAddress>
+<portNo>80</portNo>
+<protocol>HTTP</protocol>
+<macAddress>REDACTED</macAddress>
+<channelID>1</channelID>
+<dateTime>2026-12-28T07:28:37-5:00</dateTime>
+<activePostCount>6</activePostCount>
+<eventType>linedetection</eventType>
+<eventState>active</eventState>
+<eventDescription>linedetection alarm</eventDescription>
+<DetectionRegionList>
+<DetectionRegionEntry>
+<regionID>1</regionID>
+<sensitivityLevel>50</sensitivityLevel>
+<RegionCoordinatesList>
+<RegionCoordinates>
+<positionX>224</positionX>
+<positionY>998</positionY>
+</RegionCoordinates>
+<RegionCoordinates>
+<positionX>683</positionX>
+<positionY>415</positionY>
+</RegionCoordinates>
+</RegionCoordinatesList>
+</DetectionRegionEntry>
+</DetectionRegionList>
+<channelName>REDACTED</channelName>
+<Extensions version="1.0" xmlns="urn:psialliance-org">
+<serialNumber xmlns="urn:selfextension:psiaext-ver10-xsd">REDACTED</serialNumber>
+<eventPush xmlns="urn:selfextension:psiaext-ver10-xsd">IO&amp;&amp;DS-2CD2385G1-I20190319AAWRD00907134,2026-12-28T07:28:37-5:00,1.0</eventPush>
+</Extensions>
+</EventNotificationAlert>
+--boundary
+Content-Type: application/xml; charset="UTF-8"
+Content-Length: 848
+
+<EventNotificationAlert version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<ipAddress>REDACTED</ipAddress>
+<portNo>80</portNo>
+<protocol>HTTP</protocol>
+<macAddress>REDACTED</macAddress>
+<channelID>1</channelID>
+<dateTime>2026-12-28T07:28:37-5:00</dateTime>
+<activePostCount>7</activePostCount>
+<eventType>fielddetection</eventType>
+<eventState>active</eventState>
+<eventDescription>fielddetection alarm</eventDescription>
+<channelName>REDACTED</channelName>
+<Extensions version="1.0" xmlns="urn:psialliance-org">
+<serialNumber xmlns="urn:selfextension:psiaext-ver10-xsd">REDACTED</serialNumber>
+<eventPush xmlns="urn:selfextension:psiaext-ver10-xsd">IO&amp;&amp;DS-2CD2385G1-I20190319AAWRD00907134,2026-12-28T07:28:37-5:00,1.0</eventPush>
+</Extensions>
+</EventNotificationAlert>
+--boundary
+Content-Type: application/xml; charset="UTF-8"
+Content-Length: 1982
+
+<EventNotificationAlert version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<ipAddress>REDACTED</ipAddress>
+<portNo>80</portNo>
+<protocol>HTTP</protocol>
+<macAddress>REDACTED</macAddress>
+<channelID>1</channelID>
+<dateTime>2026-12-28T07:28:37-5:00</dateTime>
+<activePostCount>8</activePostCount>
+<eventType>VMD</eventType>
+<eventState>active</eventState>
+<eventDescription>Motion alarm</eventDescription>
+<DetectionRegionList>
+<DetectionRegionEntry>
+<regionID>1</regionID>
+<sensitivityLevel>70</sensitivityLevel>
+<RegionCoordinatesList>
+<RegionCoordinates>
+<positionX>21</positionX>
+<positionY>28</positionY>
+</RegionCoordinates>
+<RegionCoordinates>
+<positionX>983</positionX>
+<positionY>28</positionY>
+</RegionCoordinates>
+<RegionCoordinates>
+<positionX>983</positionX>
+<positionY>686</positionY>
+</RegionCoordinates>
+<RegionCoordinates>
+<positionX>21</positionX>
+<positionY>686</positionY>
+</RegionCoordinates>
+</RegionCoordinatesList>
+</DetectionRegionEntry>
+<DetectionRegionEntry>
+<regionID>3</regionID>
+<sensitivityLevel>56</sensitivityLevel>
+<RegionCoordinatesList>
+<RegionCoordinates>
+<positionX>184</positionX>
+<positionY>74</positionY>
+</RegionCoordinates>
+<RegionCoordinates>
+<positionX>905</positionX>
+<positionY>74</positionY>
+</RegionCoordinates>
+<RegionCoordinates>
+<positionX>905</positionX>
+<positionY>605</positionY>
+</RegionCoordinates>
+<RegionCoordinates>
+<positionX>184</positionX>
+<positionY>605</positionY>
+</RegionCoordinates>
+</RegionCoordinatesList>
+</DetectionRegionEntry>
+</DetectionRegionList>
+<channelName>REDACTED</channelName>
+<Extensions version="1.0" xmlns="urn:psialliance-org">
+<serialNumber xmlns="urn:selfextension:psiaext-ver10-xsd">REDACTED</serialNumber>
+<eventPush xmlns="urn:selfextension:psiaext-ver10-xsd">DS-2CD2385G1-I20190319AAWRD00907134,2026-12-28T07:28:37-5:00,0,1.0</eventPush>
+</Extensions>
+</EventNotificationAlert>
+--boundary
+Content-Type: application/xml; charset="UTF-8"
+Content-Length: 1256
+
+<EventNotificationAlert version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<ipAddress>REDACTED</ipAddress>
+<portNo>80</portNo>
+<protocol>HTTP</protocol>
+<macAddress>REDACTED</macAddress>
+<channelID>1</channelID>
+<dateTime>2026-12-28T07:28:37-5:00</dateTime>
+<activePostCount>9</activePostCount>
+<eventType>linedetection</eventType>
+<eventState>active</eventState>
+<eventDescription>linedetection alarm</eventDescription>
+<DetectionRegionList>
+<DetectionRegionEntry>
+<regionID>1</regionID>
+<sensitivityLevel>50</sensitivityLevel>
+<RegionCoordinatesList>
+<RegionCoordinates>
+<positionX>224</positionX>
+<positionY>998</positionY>
+</RegionCoordinates>
+<RegionCoordinates>
+<positionX>683</positionX>
+<positionY>415</positionY>
+</RegionCoordinates>
+</RegionCoordinatesList>
+</DetectionRegionEntry>
+</DetectionRegionList>
+<channelName>REDACTED</channelName>
+<Extensions version="1.0" xmlns="urn:psialliance-org">
+<serialNumber xmlns="urn:selfextension:psiaext-ver10-xsd">REDACTED</serialNumber>
+<eventPush xmlns="urn:selfextension:psiaext-ver10-xsd">IO&amp;&amp;DS-2CD2385G1-I20190319AAWRD00907134,2026-12-28T07:28:37-5:00,1.0</eventPush>
+</Extensions>
+</EventNotificationAlert>
+--boundary
+Content-Type: application/xml; charset="UTF-8"
+Content-Length: 849
+
+<EventNotificationAlert version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<ipAddress>REDACTED</ipAddress>
+<portNo>80</portNo>
+<protocol>HTTP</protocol>
+<macAddress>REDACTED</macAddress>
+<channelID>1</channelID>
+<dateTime>2026-12-28T07:28:37-5:00</dateTime>
+<activePostCount>10</activePostCount>
+<eventType>fielddetection</eventType>
+<eventState>active</eventState>
+<eventDescription>fielddetection alarm</eventDescription>
+<channelName>REDACTED</channelName>
+<Extensions version="1.0" xmlns="urn:psialliance-org">
+<serialNumber xmlns="urn:selfextension:psiaext-ver10-xsd">REDACTED</serialNumber>
+<eventPush xmlns="urn:selfextension:psiaext-ver10-xsd">IO&amp;&amp;DS-2CD2385G1-I20190319AAWRD00907134,2026-12-28T07:28:37-5:00,1.0</eventPush>
+</Extensions>
+</EventNotificationAlert>
+--boundary
+Content-Type: application/xml; charset="UTF-8"
+Content-Length: 1983
+
+<EventNotificationAlert version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<ipAddress>REDACTED</ipAddress>
+<portNo>80</portNo>
+<protocol>HTTP</protocol>
+<macAddress>REDACTED</macAddress>
+<channelID>1</channelID>
+<dateTime>2026-12-28T07:28:38-5:00</dateTime>
+<activePostCount>11</activePostCount>
+<eventType>VMD</eventType>
+<eventState>active</eventState>
+<eventDescription>Motion alarm</eventDescription>
+<DetectionRegionList>
+<DetectionRegionEntry>
+<regionID>1</regionID>
+<sensitivityLevel>70</sensitivityLevel>
+<RegionCoordinatesList>
+<RegionCoordinates>
+<positionX>21</positionX>
+<positionY>28</positionY>
+</RegionCoordinates>
+<RegionCoordinates>
+<positionX>983</positionX>
+<positionY>28</positionY>
+</RegionCoordinates>
+<RegionCoordinates>
+<positionX>983</positionX>
+<positionY>686</positionY>
+</RegionCoordinates>
+<RegionCoordinates>
+<positionX>21</positionX>
+<positionY>686</positionY>
+</RegionCoordinates>
+</RegionCoordinatesList>
+</DetectionRegionEntry>
+<DetectionRegionEntry>
+<regionID>3</regionID>
+<sensitivityLevel>56</sensitivityLevel>
+<RegionCoordinatesList>
+<RegionCoordinates>
+<positionX>184</positionX>
+<positionY>74</positionY>
+</RegionCoordinates>
+<RegionCoordinates>
+<positionX>905</positionX>
+<positionY>74</positionY>
+</RegionCoordinates>
+<RegionCoordinates>
+<positionX>905</positionX>
+<positionY>605</positionY>
+</RegionCoordinates>
+<RegionCoordinates>
+<positionX>184</positionX>
+<positionY>605</positionY>
+</RegionCoordinates>
+</RegionCoordinatesList>
+</DetectionRegionEntry>
+</DetectionRegionList>
+<channelName>REDACTED</channelName>
+<Extensions version="1.0" xmlns="urn:psialliance-org">
+<serialNumber xmlns="urn:selfextension:psiaext-ver10-xsd">REDACTED</serialNumber>
+<eventPush xmlns="urn:selfextension:psiaext-ver10-xsd">DS-2CD2385G1-I20190319AAWRD00907134,2026-12-28T07:28:38-5:00,0,1.0</eventPush>
+</Extensions>
+</EventNotificationAlert>
+--boundary
+Content-Type: application/xml; charset="UTF-8"
+Content-Length: 1257
+
+<EventNotificationAlert version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<ipAddress>REDACTED</ipAddress>
+<portNo>80</portNo>
+<protocol>HTTP</protocol>
+<macAddress>REDACTED</macAddress>
+<channelID>1</channelID>
+<dateTime>2026-12-28T07:28:38-5:00</dateTime>
+<activePostCount>12</activePostCount>
+<eventType>linedetection</eventType>
+<eventState>active</eventState>
+<eventDescription>linedetection alarm</eventDescription>
+<DetectionRegionList>
+<DetectionRegionEntry>
+<regionID>1</regionID>
+<sensitivityLevel>50</sensitivityLevel>
+<RegionCoordinatesList>
+<RegionCoordinates>
+<positionX>224</positionX>
+<positionY>998</positionY>
+</RegionCoordinates>
+<RegionCoordinates>
+<positionX>683</positionX>
+<positionY>415</positionY>
+</RegionCoordinates>
+</RegionCoordinatesList>
+</DetectionRegionEntry>
+</DetectionRegionList>
+<channelName>REDACTED</channelName>
+<Extensions version="1.0" xmlns="urn:psialliance-org">
+<serialNumber xmlns="urn:selfextension:psiaext-ver10-xsd">REDACTED</serialNumber>
+<eventPush xmlns="urn:selfextension:psiaext-ver10-xsd">IO&amp;&amp;DS-2CD2385G1-I20190319AAWRD00907134,2026-12-28T07:28:38-5:00,1.0</eventPush>
+</Extensions>
+</EventNotificationAlert>
+--boundary
+Content-Type: application/xml; charset="UTF-8"
+Content-Length: 849
+
+<EventNotificationAlert version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<ipAddress>REDACTED</ipAddress>
+<portNo>80</portNo>
+<protocol>HTTP</protocol>
+<macAddress>REDACTED</macAddress>
+<channelID>1</channelID>
+<dateTime>2026-12-28T07:28:38-5:00</dateTime>
+<activePostCount>13</activePostCount>
+<eventType>fielddetection</eventType>
+<eventState>active</eventState>
+<eventDescription>fielddetection alarm</eventDescription>
+<channelName>REDACTED</channelName>
+<Extensions version="1.0" xmlns="urn:psialliance-org">
+<serialNumber xmlns="urn:selfextension:psiaext-ver10-xsd">REDACTED</serialNumber>
+<eventPush xmlns="urn:selfextension:psiaext-ver10-xsd">IO&amp;&amp;DS-2CD2385G1-I20190319AAWRD00907134,2026-12-28T07:28:38-5:00,1.0</eventPush>
+</Extensions>
+</EventNotificationAlert>
+--boundary
+Content-Type: application/xml; charset="UTF-8"
+Content-Length: 851
+
+<EventNotificationAlert version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<ipAddress>REDACTED</ipAddress>
+<portNo>80</portNo>
+<protocol>HTTP</protocol>
+<macAddress>REDACTED</macAddress>
+<channelID>1</channelID>
+<dateTime>2026-12-28T07:28:40-5:00</dateTime>
+<activePostCount>14</activePostCount>
+<eventType>fielddetection</eventType>
+<eventState>inactive</eventState>
+<eventDescription>fielddetection alarm</eventDescription>
+<channelName>REDACTED</channelName>
+<Extensions version="1.0" xmlns="urn:psialliance-org">
+<serialNumber xmlns="urn:selfextension:psiaext-ver10-xsd">REDACTED</serialNumber>
+<eventPush xmlns="urn:selfextension:psiaext-ver10-xsd">IO&amp;&amp;DS-2CD2385G1-I20190319AAWRD00907134,2026-12-28T07:28:40-5:00,1.0</eventPush>
+</Extensions>
+</EventNotificationAlert>
+--boundary
+Content-Type: application/xml; charset="UTF-8"
+Content-Length: 1983
+
+<EventNotificationAlert version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<ipAddress>REDACTED</ipAddress>
+<portNo>80</portNo>
+<protocol>HTTP</protocol>
+<macAddress>REDACTED</macAddress>
+<channelID>1</channelID>
+<dateTime>2026-12-28T07:28:40-5:00</dateTime>
+<activePostCount>15</activePostCount>
+<eventType>VMD</eventType>
+<eventState>active</eventState>
+<eventDescription>Motion alarm</eventDescription>
+<DetectionRegionList>
+<DetectionRegionEntry>
+<regionID>1</regionID>
+<sensitivityLevel>70</sensitivityLevel>
+<RegionCoordinatesList>
+<RegionCoordinates>
+<positionX>21</positionX>
+<positionY>28</positionY>
+</RegionCoordinates>
+<RegionCoordinates>
+<positionX>983</positionX>
+<positionY>28</positionY>
+</RegionCoordinates>
+<RegionCoordinates>
+<positionX>983</positionX>
+<positionY>686</positionY>
+</RegionCoordinates>
+<RegionCoordinates>
+<positionX>21</positionX>
+<positionY>686</positionY>
+</RegionCoordinates>
+</RegionCoordinatesList>
+</DetectionRegionEntry>
+<DetectionRegionEntry>
+<regionID>3</regionID>
+<sensitivityLevel>56</sensitivityLevel>
+<RegionCoordinatesList>
+<RegionCoordinates>
+<positionX>184</positionX>
+<positionY>74</positionY>
+</RegionCoordinates>
+<RegionCoordinates>
+<positionX>905</positionX>
+<positionY>74</positionY>
+</RegionCoordinates>
+<RegionCoordinates>
+<positionX>905</positionX>
+<positionY>605</positionY>
+</RegionCoordinates>
+<RegionCoordinates>
+<positionX>184</positionX>
+<positionY>605</positionY>
+</RegionCoordinates>
+</RegionCoordinatesList>
+</DetectionRegionEntry>
+</DetectionRegionList>
+<channelName>REDACTED</channelName>
+<Extensions version="1.0" xmlns="urn:psialliance-org">
+<serialNumber xmlns="urn:selfextension:psiaext-ver10-xsd">REDACTED</serialNumber>
+<eventPush xmlns="urn:selfextension:psiaext-ver10-xsd">DS-2CD2385G1-I20190319AAWRD00907134,2026-12-28T07:28:40-5:00,0,1.0</eventPush>
+</Extensions>
+</EventNotificationAlert>
+--boundary
+Content-Type: application/xml; charset="UTF-8"
+Content-Length: 1257
+
+<EventNotificationAlert version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<ipAddress>REDACTED</ipAddress>
+<portNo>80</portNo>
+<protocol>HTTP</protocol>
+<macAddress>REDACTED</macAddress>
+<channelID>1</channelID>
+<dateTime>2026-12-28T07:28:40-5:00</dateTime>
+<activePostCount>16</activePostCount>
+<eventType>linedetection</eventType>
+<eventState>active</eventState>
+<eventDescription>linedetection alarm</eventDescription>
+<DetectionRegionList>
+<DetectionRegionEntry>
+<regionID>1</regionID>
+<sensitivityLevel>50</sensitivityLevel>
+<RegionCoordinatesList>
+<RegionCoordinates>
+<positionX>224</positionX>
+<positionY>998</positionY>
+</RegionCoordinates>
+<RegionCoordinates>
+<positionX>683</positionX>
+<positionY>415</positionY>
+</RegionCoordinates>
+</RegionCoordinatesList>
+</DetectionRegionEntry>
+</DetectionRegionList>
+<channelName>REDACTED</channelName>
+<Extensions version="1.0" xmlns="urn:psialliance-org">
+<serialNumber xmlns="urn:selfextension:psiaext-ver10-xsd">REDACTED</serialNumber>
+<eventPush xmlns="urn:selfextension:psiaext-ver10-xsd">IO&amp;&amp;DS-2CD2385G1-I20190319AAWRD00907134,2026-12-28T07:28:40-5:00,1.0</eventPush>
+</Extensions>
+</EventNotificationAlert>
+--boundary
+Content-Type: application/xml; charset="UTF-8"
+Content-Length: 1983
+
+<EventNotificationAlert version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<ipAddress>REDACTED</ipAddress>
+<portNo>80</portNo>
+<protocol>HTTP</protocol>
+<macAddress>REDACTED</macAddress>
+<channelID>1</channelID>
+<dateTime>2026-12-28T07:28:40-5:00</dateTime>
+<activePostCount>17</activePostCount>
+<eventType>VMD</eventType>
+<eventState>active</eventState>
+<eventDescription>Motion alarm</eventDescription>
+<DetectionRegionList>
+<DetectionRegionEntry>
+<regionID>1</regionID>
+<sensitivityLevel>70</sensitivityLevel>
+<RegionCoordinatesList>
+<RegionCoordinates>
+<positionX>21</positionX>
+<positionY>28</positionY>
+</RegionCoordinates>
+<RegionCoordinates>
+<positionX>983</positionX>
+<positionY>28</positionY>
+</RegionCoordinates>
+<RegionCoordinates>
+<positionX>983</positionX>
+<positionY>686</positionY>
+</RegionCoordinates>
+<RegionCoordinates>
+<positionX>21</positionX>
+<positionY>686</positionY>
+</RegionCoordinates>
+</RegionCoordinatesList>
+</DetectionRegionEntry>
+<DetectionRegionEntry>
+<regionID>3</regionID>
+<sensitivityLevel>56</sensitivityLevel>
+<RegionCoordinatesList>
+<RegionCoordinates>
+<positionX>184</positionX>
+<positionY>74</positionY>
+</RegionCoordinates>
+<RegionCoordinates>
+<positionX>905</positionX>
+<positionY>74</positionY>
+</RegionCoordinates>
+<RegionCoordinates>
+<positionX>905</positionX>
+<positionY>605</positionY>
+</RegionCoordinates>
+<RegionCoordinates>
+<positionX>184</positionX>
+<positionY>605</positionY>
+</RegionCoordinates>
+</RegionCoordinatesList>
+</DetectionRegionEntry>
+</DetectionRegionList>
+<channelName>REDACTED</channelName>
+<Extensions version="1.0" xmlns="urn:psialliance-org">
+<serialNumber xmlns="urn:selfextension:psiaext-ver10-xsd">REDACTED</serialNumber>
+<eventPush xmlns="urn:selfextension:psiaext-ver10-xsd">DS-2CD2385G1-I20190319AAWRD00907134,2026-12-28T07:28:40-5:00,0,1.0</eventPush>
+</Extensions>
+</EventNotificationAlert>
+--boundary
+Content-Type: application/xml; charset="UTF-8"
+Content-Length: 1257
+
+<EventNotificationAlert version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<ipAddress>REDACTED</ipAddress>
+<portNo>80</portNo>
+<protocol>HTTP</protocol>
+<macAddress>REDACTED</macAddress>
+<channelID>1</channelID>
+<dateTime>2026-12-28T07:28:40-5:00</dateTime>
+<activePostCount>18</activePostCount>
+<eventType>linedetection</eventType>
+<eventState>active</eventState>
+<eventDescription>linedetection alarm</eventDescription>
+<DetectionRegionList>
+<DetectionRegionEntry>
+<regionID>1</regionID>
+<sensitivityLevel>50</sensitivityLevel>
+<RegionCoordinatesList>
+<RegionCoordinates>
+<positionX>224</positionX>
+<positionY>998</positionY>
+</RegionCoordinates>
+<RegionCoordinates>
+<positionX>683</positionX>
+<positionY>415</positionY>
+</RegionCoordinates>
+</RegionCoordinatesList>
+</DetectionRegionEntry>
+</DetectionRegionList>
+<channelName>REDACTED</channelName>
+<Extensions version="1.0" xmlns="urn:psialliance-org">
+<serialNumber xmlns="urn:selfextension:psiaext-ver10-xsd">REDACTED</serialNumber>
+<eventPush xmlns="urn:selfextension:psiaext-ver10-xsd">IO&amp;&amp;DS-2CD2385G1-I20190319AAWRD00907134,2026-12-28T07:28:40-5:00,1.0</eventPush>
+</Extensions>
+</EventNotificationAlert>
+--boundary
+Content-Type: application/xml; charset="UTF-8"
+Content-Length: 822
+
+<EventNotificationAlert version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<ipAddress>REDACTED</ipAddress>
+<portNo>80</portNo>
+<protocol>HTTP</protocol>
+<macAddress>REDACTED</macAddress>
+<channelID>1</channelID>
+<dateTime>2026-12-28T07:28:41-5:00</dateTime>
+<activePostCount>19</activePostCount>
+<eventType>VMD</eventType>
+<eventState>inactive</eventState>
+<eventDescription>Motion alarm</eventDescription>
+<channelName>REDACTED</channelName>
+<Extensions version="1.0" xmlns="urn:psialliance-org">
+<serialNumber xmlns="urn:selfextension:psiaext-ver10-xsd">REDACTED</serialNumber>
+<eventPush xmlns="urn:selfextension:psiaext-ver10-xsd">DS-2CD2385G1-I20190319AAWRD00907134,2026-12-28T07:28:41-5:00,0,1.0</eventPush>
+</Extensions>
+</EventNotificationAlert>
+--boundary
+Content-Type: application/xml; charset="UTF-8"
+Content-Length: 1257
+
+<EventNotificationAlert version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<ipAddress>REDACTED</ipAddress>
+<portNo>80</portNo>
+<protocol>HTTP</protocol>
+<macAddress>REDACTED</macAddress>
+<channelID>1</channelID>
+<dateTime>2026-12-28T07:28:41-5:00</dateTime>
+<activePostCount>20</activePostCount>
+<eventType>linedetection</eventType>
+<eventState>active</eventState>
+<eventDescription>linedetection alarm</eventDescription>
+<DetectionRegionList>
+<DetectionRegionEntry>
+<regionID>1</regionID>
+<sensitivityLevel>50</sensitivityLevel>
+<RegionCoordinatesList>
+<RegionCoordinates>
+<positionX>224</positionX>
+<positionY>998</positionY>
+</RegionCoordinates>
+<RegionCoordinates>
+<positionX>683</positionX>
+<positionY>415</positionY>
+</RegionCoordinates>
+</RegionCoordinatesList>
+</DetectionRegionEntry>
+</DetectionRegionList>
+<channelName>REDACTED</channelName>
+<Extensions version="1.0" xmlns="urn:psialliance-org">
+<serialNumber xmlns="urn:selfextension:psiaext-ver10-xsd">REDACTED</serialNumber>
+<eventPush xmlns="urn:selfextension:psiaext-ver10-xsd">IO&amp;&amp;DS-2CD2385G1-I20190319AAWRD00907134,2026-12-28T07:28:41-5:00,1.0</eventPush>
+</Extensions>
+</EventNotificationAlert>
+--boundary
+Content-Type: application/xml; charset="UTF-8"
+Content-Length: 849
+
+<EventNotificationAlert version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<ipAddress>REDACTED</ipAddress>
+<portNo>80</portNo>
+<protocol>HTTP</protocol>
+<macAddress>REDACTED</macAddress>
+<channelID>1</channelID>
+<dateTime>2026-12-28T07:28:41-5:00</dateTime>
+<activePostCount>21</activePostCount>
+<eventType>linedetection</eventType>
+<eventState>inactive</eventState>
+<eventDescription>linedetection alarm</eventDescription>
+<channelName>REDACTED</channelName>
+<Extensions version="1.0" xmlns="urn:psialliance-org">
+<serialNumber xmlns="urn:selfextension:psiaext-ver10-xsd">REDACTED</serialNumber>
+<eventPush xmlns="urn:selfextension:psiaext-ver10-xsd">IO&amp;&amp;DS-2CD2385G1-I20190319AAWRD00907134,2026-12-28T07:28:41-5:00,1.0</eventPush>
+</Extensions>
+</EventNotificationAlert>
+--boundary
+Content-Type: application/xml; charset="UTF-8"
+Content-Length: 840
+
+<EventNotificationAlert version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<ipAddress>REDACTED</ipAddress>
+<portNo>80</portNo>
+<protocol>HTTP</protocol>
+<macAddress>REDACTED</macAddress>
+<channelID>1</channelID>
+<dateTime>2026-12-28T07:28:51-5:00</dateTime>
+<activePostCount>0</activePostCount>
+<eventType>videoloss</eventType>
+<eventState>inactive</eventState>
+<eventDescription>videoloss alarm</eventDescription>
+<channelName>REDACTED</channelName>
+<Extensions version="1.0" xmlns="urn:psialliance-org">
+<serialNumber xmlns="urn:selfextension:psiaext-ver10-xsd">REDACTED</serialNumber>
+<eventPush xmlns="urn:selfextension:psiaext-ver10-xsd">IO&amp;&amp;DS-2CD2385G1-I20190319AAWRD00907134,2026-12-28T07:28:51-5:00,1.0</eventPush>
+</Extensions>
+</EventNotificationAlert>
+--boundary
+Content-Type: application/xml; charset="UTF-8"
+Content-Length: 840
+
+<EventNotificationAlert version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<ipAddress>REDACTED</ipAddress>
+<portNo>80</portNo>
+<protocol>HTTP</protocol>
+<macAddress>REDACTED</macAddress>
+<channelID>1</channelID>
+<dateTime>2026-12-28T07:29:01-5:00</dateTime>
+<activePostCount>0</activePostCount>
+<eventType>videoloss</eventType>
+<eventState>inactive</eventState>
+<eventDescription>videoloss alarm</eventDescription>
+<channelName>REDACTED</channelName>
+<Extensions version="1.0" xmlns="urn:psialliance-org">
+<serialNumber xmlns="urn:selfextension:psiaext-ver10-xsd">REDACTED</serialNumber>
+<eventPush xmlns="urn:selfextension:psiaext-ver10-xsd">IO&amp;&amp;DS-2CD2385G1-I20190319AAWRD00907134,2026-12-28T07:29:01-5:00,1.0</eventPush>
+</Extensions>
+</EventNotificationAlert>
+--boundary
+Content-Type: application/xml; charset="UTF-8"
+Content-Length: 840
+
+<EventNotificationAlert version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<ipAddress>REDACTED</ipAddress>
+<portNo>80</portNo>
+<protocol>HTTP</protocol>
+<macAddress>REDACTED</macAddress>
+<channelID>1</channelID>
+<dateTime>2026-12-28T07:29:11-5:00</dateTime>
+<activePostCount>0</activePostCount>
+<eventType>videoloss</eventType>
+<eventState>inactive</eventState>
+<eventDescription>videoloss alarm</eventDescription>
+<channelName>REDACTED</channelName>
+<Extensions version="1.0" xmlns="urn:psialliance-org">
+<serialNumber xmlns="urn:selfextension:psiaext-ver10-xsd">REDACTED</serialNumber>
+<eventPush xmlns="urn:selfextension:psiaext-ver10-xsd">IO&amp;&amp;DS-2CD2385G1-I20190319AAWRD00907134,2026-12-28T07:29:11-5:00,1.0</eventPush>
+</Extensions>
+</EventNotificationAlert>
+--boundary
+Content-Type: application/xml; charset="UTF-8"
+Content-Length: 840
+
+<EventNotificationAlert version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<ipAddress>REDACTED</ipAddress>
+<portNo>80</portNo>
+<protocol>HTTP</protocol>
+<macAddress>REDACTED</macAddress>
+<channelID>1</channelID>
+<dateTime>2026-12-28T07:29:21-5:00</dateTime>
+<activePostCount>0</activePostCount>
+<eventType>videoloss</eventType>
+<eventState>inactive</eventState>
+<eventDescription>videoloss alarm</eventDescription>
+<channelName>REDACTED</channelName>
+<Extensions version="1.0" xmlns="urn:psialliance-org">
+<serialNumber xmlns="urn:selfextension:psiaext-ver10-xsd">REDACTED</serialNumber>
+<eventPush xmlns="urn:selfextension:psiaext-ver10-xsd">IO&amp;&amp;DS-2CD2385G1-I20190319AAWRD00907134,2026-12-28T07:29:21-5:00,1.0</eventPush>
+</Extensions>
+</EventNotificationAlert>
+--boundary
+Content-Type: application/xml; charset="UTF-8"
+Content-Length: 840
+
+<EventNotificationAlert version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<ipAddress>REDACTED</ipAddress>
+<portNo>80</portNo>
+<protocol>HTTP</protocol>
+<macAddress>REDACTED</macAddress>
+<channelID>1</channelID>
+<dateTime>2026-12-28T07:29:31-5:00</dateTime>
+<activePostCount>0</activePostCount>
+<eventType>videoloss</eventType>
+<eventState>inactive</eventState>
+<eventDescription>videoloss alarm</eventDescription>
+<channelName>REDACTED</channelName>
+<Extensions version="1.0" xmlns="urn:psialliance-org">
+<serialNumber xmlns="urn:selfextension:psiaext-ver10-xsd">REDACTED</serialNumber>
+<eventPush xmlns="urn:selfextension:psiaext-ver10-xsd">IO&amp;&amp;DS-2CD2385G1-I20190319AAWRD00907134,2026-12-28T07:29:31-5:00,1.0</eventPush>
+</Extensions>
+</EventNotificationAlert>
+--boundary
+Content-Type: application/xml; charset="UTF-8"
+Content-Length: 840
+
+<EventNotificationAlert version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<ipAddress>REDACTED</ipAddress>
+<portNo>80</portNo>
+<protocol>HTTP</protocol>
+<macAddress>REDACTED</macAddress>
+<channelID>1</channelID>
+<dateTime>2026-12-28T07:29:41-5:00</dateTime>
+<activePostCount>0</activePostCount>
+<eventType>videoloss</eventType>
+<eventState>inactive</eventState>
+<eventDescription>videoloss alarm</eventDescription>
+<channelName>REDACTED</channelName>
+<Extensions version="1.0" xmlns="urn:psialliance-org">
+<serialNumber xmlns="urn:selfextension:psiaext-ver10-xsd">REDACTED</serialNumber>
+<eventPush xmlns="urn:selfextension:psiaext-ver10-xsd">IO&amp;&amp;DS-2CD2385G1-I20190319AAWRD00907134,2026-12-28T07:29:41-5:00,1.0</eventPush>
+</Extensions>
+</EventNotificationAlert>
+--boundary
+Content-Type: application/xml; charset="UTF-8"
+Content-Length: 840
+
+<EventNotificationAlert version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<ipAddress>REDACTED</ipAddress>
+<portNo>80</portNo>
+<protocol>HTTP</protocol>
+<macAddress>REDACTED</macAddress>
+<channelID>1</channelID>
+<dateTime>2026-12-28T07:29:51-5:00</dateTime>
+<activePostCount>0</activePostCount>
+<eventType>videoloss</eventType>
+<eventState>inactive</eventState>
+<eventDescription>videoloss alarm</eventDescription>
+<channelName>REDACTED</channelName>
+<Extensions version="1.0" xmlns="urn:psialliance-org">
+<serialNumber xmlns="urn:selfextension:psiaext-ver10-xsd">REDACTED</serialNumber>
+<eventPush xmlns="urn:selfextension:psiaext-ver10-xsd">IO&amp;&amp;DS-2CD2385G1-I20190319AAWRD00907134,2026-12-28T07:29:51-5:00,1.0</eventPush>
+</Extensions>
+</EventNotificationAlert>
+--boundary
+Content-Type: application/xml; charset="UTF-8"
+Content-Length: 840
+
+<EventNotificationAlert version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<ipAddress>REDACTED</ipAddress>
+<portNo>80</portNo>
+<protocol>HTTP</protocol>
+<macAddress>REDACTED</macAddress>
+<channelID>1</channelID>
+<dateTime>2026-12-28T07:30:01-5:00</dateTime>
+<activePostCount>0</activePostCount>
+<eventType>videoloss</eventType>
+<eventState>inactive</eventState>
+<eventDescription>videoloss alarm</eventDescription>
+<channelName>REDACTED</channelName>
+<Extensions version="1.0" xmlns="urn:psialliance-org">
+<serialNumber xmlns="urn:selfextension:psiaext-ver10-xsd">REDACTED</serialNumber>
+<eventPush xmlns="urn:selfextension:psiaext-ver10-xsd">IO&amp;&amp;DS-2CD2385G1-I20190319AAWRD00907134,2026-12-28T07:30:01-5:00,1.0</eventPush>
+</Extensions>
+</EventNotificationAlert>
+--boundary
+Content-Type: application/xml; charset="UTF-8"
+Content-Length: 840
+
+<EventNotificationAlert version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<ipAddress>REDACTED</ipAddress>
+<portNo>80</portNo>
+<protocol>HTTP</protocol>
+<macAddress>REDACTED</macAddress>
+<channelID>1</channelID>
+<dateTime>2026-12-28T07:30:11-5:00</dateTime>
+<activePostCount>0</activePostCount>
+<eventType>videoloss</eventType>
+<eventState>inactive</eventState>
+<eventDescription>videoloss alarm</eventDescription>
+<channelName>REDACTED</channelName>
+<Extensions version="1.0" xmlns="urn:psialliance-org">
+<serialNumber xmlns="urn:selfextension:psiaext-ver10-xsd">REDACTED</serialNumber>
+<eventPush xmlns="urn:selfextension:psiaext-ver10-xsd">IO&amp;&amp;DS-2CD2385G1-I20190319AAWRD00907134,2026-12-28T07:30:11-5:00,1.0</eventPush>
+</Extensions>
+</EventNotificationAlert>
+--boundary
+Content-Type: application/xml; charset="UTF-8"
+Content-Length: 840
+
+<EventNotificationAlert version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<ipAddress>REDACTED</ipAddress>
+<portNo>80</portNo>
+<protocol>HTTP</protocol>
+<macAddress>REDACTED</macAddress>
+<channelID>1</channelID>
+<dateTime>2026-12-28T07:30:20-5:00</dateTime>
+<activePostCount>0</activePostCount>
+<eventType>videoloss</eventType>
+<eventState>inactive</eventState>
+<eventDescription>videoloss alarm</eventDescription>
+<channelName>REDACTED</channelName>
+<Extensions version="1.0" xmlns="urn:psialliance-org">
+<serialNumber xmlns="urn:selfextension:psiaext-ver10-xsd">REDACTED</serialNumber>
+<eventPush xmlns="urn:selfextension:psiaext-ver10-xsd">IO&amp;&amp;DS-2CD2385G1-I20190319AAWRD00907134,2026-12-28T07:30:20-5:00,1.0</eventPush>
+</Extensions>
+</EventNotificationAlert>
+--boundary
+Content-Type: application/xml; charset="UTF-8"
+Content-Length: 840
+
+<EventNotificationAlert version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<ipAddress>REDACTED</ipAddress>
+<portNo>80</portNo>
+<protocol>HTTP</protocol>
+<macAddress>REDACTED</macAddress>
+<channelID>1</channelID>
+<dateTime>2026-12-28T07:30:30-5:00</dateTime>
+<activePostCount>0</activePostCount>
+<eventType>videoloss</eventType>
+<eventState>inactive</eventState>
+<eventDescription>videoloss alarm</eventDescription>
+<channelName>REDACTED</channelName>
+<Extensions version="1.0" xmlns="urn:psialliance-org">
+<serialNumber xmlns="urn:selfextension:psiaext-ver10-xsd">REDACTED</serialNumber>
+<eventPush xmlns="urn:selfextension:psiaext-ver10-xsd">IO&amp;&amp;DS-2CD2385G1-I20190319AAWRD00907134,2026-12-28T07:30:30-5:00,1.0</eventPush>
+</Extensions>
+</EventNotificationAlert>
+--boundary
+Content-Type: application/xml; charset="UTF-8"
+Content-Length: 840
+
+<EventNotificationAlert version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<ipAddress>REDACTED</ipAddress>
+<portNo>80</portNo>
+<protocol>HTTP</protocol>
+<macAddress>REDACTED</macAddress>
+<channelID>1</channelID>
+<dateTime>2026-12-28T07:30:40-5:00</dateTime>
+<activePostCount>0</activePostCount>
+<eventType>videoloss</eventType>
+<eventState>inactive</eventState>
+<eventDescription>videoloss alarm</eventDescription>
+<channelName>REDACTED</channelName>
+<Extensions version="1.0" xmlns="urn:psialliance-org">
+<serialNumber xmlns="urn:selfextension:psiaext-ver10-xsd">REDACTED</serialNumber>
+<eventPush xmlns="urn:selfextension:psiaext-ver10-xsd">IO&amp;&amp;DS-2CD2385G1-I20190319AAWRD00907134,2026-12-28T07:30:40-5:00,1.0</eventPush>
+</Extensions>
+</EventNotificationAlert>
+--boundary
+Content-Type: application/xml; charset="UTF-8"
+Content-Length: 840
+
+<EventNotificationAlert version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<ipAddress>REDACTED</ipAddress>
+<portNo>80</portNo>
+<protocol>HTTP</protocol>
+<macAddress>REDACTED</macAddress>
+<channelID>1</channelID>
+<dateTime>2026-12-28T07:30:50-5:00</dateTime>
+<activePostCount>0</activePostCount>
+<eventType>videoloss</eventType>
+<eventState>inactive</eventState>
+<eventDescription>videoloss alarm</eventDescription>
+<channelName>REDACTED</channelName>
+<Extensions version="1.0" xmlns="urn:psialliance-org">
+<serialNumber xmlns="urn:selfextension:psiaext-ver10-xsd">REDACTED</serialNumber>
+<eventPush xmlns="urn:selfextension:psiaext-ver10-xsd">IO&amp;&amp;DS-2CD2385G1-I20190319AAWRD00907134,2026-12-28T07:30:50-5:00,1.0</eventPush>
+</Extensions>
+</EventNotificationAlert>
+--boundary
+Content-Type: application/xml; charset="UTF-8"
+Content-Length: 840
+
+<EventNotificationAlert version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<ipAddress>REDACTED</ipAddress>
+<portNo>80</portNo>
+<protocol>HTTP</protocol>
+<macAddress>REDACTED</macAddress>
+<channelID>1</channelID>
+<dateTime>2026-12-28T07:31:00-5:00</dateTime>
+<activePostCount>0</activePostCount>
+<eventType>videoloss</eventType>
+<eventState>inactive</eventState>
+<eventDescription>videoloss alarm</eventDescription>
+<channelName>REDACTED</channelName>
+<Extensions version="1.0" xmlns="urn:psialliance-org">
+<serialNumber xmlns="urn:selfextension:psiaext-ver10-xsd">REDACTED</serialNumber>
+<eventPush xmlns="urn:selfextension:psiaext-ver10-xsd">IO&amp;&amp;DS-2CD2385G1-I20190319AAWRD00907134,2026-12-28T07:31:00-5:00,1.0</eventPush>
+</Extensions>
+</EventNotificationAlert>
+--boundary
+Content-Type: application/xml; charset="UTF-8"
+Content-Length: 840
+
+<EventNotificationAlert version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<ipAddress>REDACTED</ipAddress>
+<portNo>80</portNo>
+<protocol>HTTP</protocol>
+<macAddress>REDACTED</macAddress>
+<channelID>1</channelID>
+<dateTime>2026-12-28T07:31:10-5:00</dateTime>
+<activePostCount>0</activePostCount>
+<eventType>videoloss</eventType>
+<eventState>inactive</eventState>
+<eventDescription>videoloss alarm</eventDescription>
+<channelName>REDACTED</channelName>
+<Extensions version="1.0" xmlns="urn:psialliance-org">
+<serialNumber xmlns="urn:selfextension:psiaext-ver10-xsd">REDACTED</serialNumber>
+<eventPush xmlns="urn:selfextension:psiaext-ver10-xsd">IO&amp;&amp;DS-2CD2385G1-I20190319AAWRD00907134,2026-12-28T07:31:10-5:00,1.0</eventPush>
+</Extensions>
+</EventNotificationAlert>
+--boundary
+Content-Type: application/xml; charset="UTF-8"
+Content-Length: 840
+
+<EventNotificationAlert version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<ipAddress>REDACTED</ipAddress>
+<portNo>80</portNo>
+<protocol>HTTP</protocol>
+<macAddress>REDACTED</macAddress>
+<channelID>1</channelID>
+<dateTime>2026-12-28T07:31:20-5:00</dateTime>
+<activePostCount>0</activePostCount>
+<eventType>videoloss</eventType>
+<eventState>inactive</eventState>
+<eventDescription>videoloss alarm</eventDescription>
+<channelName>REDACTED</channelName>
+<Extensions version="1.0" xmlns="urn:psialliance-org">
+<serialNumber xmlns="urn:selfextension:psiaext-ver10-xsd">REDACTED</serialNumber>
+<eventPush xmlns="urn:selfextension:psiaext-ver10-xsd">IO&amp;&amp;DS-2CD2385G1-I20190319AAWRD00907134,2026-12-28T07:31:20-5:00,1.0</eventPush>
+</Extensions>
+</EventNotificationAlert>
+--boundary
+Content-Type: application/xml; charset="UTF-8"
+Content-Length: 840
+
+<EventNotificationAlert version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
+<ipAddress>REDACTED</ipAddress>
+<portNo>80</portNo>
+<protocol>HTTP</protocol>
+<macAddress>REDACTED</macAddress>
+<channelID>1</channelID>
+<dateTime>2026-12-28T07:31:30-5:00</dateTime>
+<activePostCount>0</activePostCount>
+<eventType>videoloss</eventType>
+<eventState>inactive</eventState>
+<eventDescription>videoloss alarm</eventDescription>
+<channelName>REDACTED</channelName>
+<Extensions version="1.0" xmlns="urn:psialliance-org">
+<serialNumber xmlns="urn:selfextension:psiaext-ver10-xsd">REDACTED</serialNumber>
+<eventPush xmlns="urn:selfextension:psiaext-ver10-xsd">IO&amp;&amp;DS-2CD2385G1-I20190319AAWRD00907134,2026-12-28T07:31:30-5:00,1.0</eventPush>
+</Extensions>
+</EventNotificationAlert>

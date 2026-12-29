@@ -380,6 +380,9 @@ class HikCamera(object):
         # Root tags of eventType-less packets already logged, so a device
         # that sends them every second does not flood a debug log.
         self._logged_untyped_tags = set()
+        # The deviceInfo problems already logged as errors since the device last
+        # gave its information. See _log_device_info_problem.
+        self._logged_info_problems = set()
 
         # One authentication for both sessions, so that they agree on the
         # scheme: it starts with Basic and follows the device whenever a 401
@@ -833,8 +836,24 @@ class HikCamera(object):
 
         self.get_motion_detection()
 
+    def _log_device_info_problem(self, problem, message, *args):
+        """Log a deviceInfo problem: as an error once, then for debugging only.
+
+        A consumer can ask for deviceInfo regularly to see whether the device
+        answers, and one that stays offline would fill the log. Each kind of
+        problem is an error again once the device has given its information.
+        """
+        level = (logging.DEBUG if problem in self._logged_info_problems
+                 else logging.ERROR)
+        self._logged_info_problems.add(problem)
+        _LOGGING.log(level, message, *args)
+
     def get_device_info(self):
-        """Parse deviceInfo into dictionary."""
+        """Parse deviceInfo into dictionary.
+
+        Returns None when the device does not give it. The reason is logged as
+        an error the first time, and for debugging only while it stays so.
+        """
         device_info = {}
         url = '%s/ISAPI/System/deviceInfo' % self.root_url
         self.auth_failed = False
@@ -853,11 +872,12 @@ class HikCamera(object):
 
         except (requests.exceptions.RequestException,
                 requests.exceptions.ConnectionError) as err:
-            _LOGGING.error('Unable to fetch deviceInfo, error: %s', err)
+            self._log_device_info_problem(
+                'request', 'Unable to fetch deviceInfo, error: %s', err)
             return None
 
         if response.status_code == requests.codes.unauthorized:
-            _LOGGING.error('Authentication failed')
+            self._log_device_info_problem('login', 'Authentication failed')
             self.auth_failed = True
             return None
 
@@ -873,12 +893,14 @@ class HikCamera(object):
                 tag = item.tag.rpartition('}')[2]
                 device_info[tag] = item.text
 
+            self._logged_info_problems.clear()
             return device_info
 
         except (AttributeError, ET.ParseError) as err:
             # A 200 that is not XML: a login page, a proxy, not a Hikvision device.
-            _LOGGING.error('Entire response: %s', response.text)
-            _LOGGING.error('There was a problem: %s', err)
+            self._log_device_info_problem(
+                'document', 'There was a problem: %s. Entire response: %s',
+                err, response.text)
             return None
 
     def get_event_triggers(self, notification_methods=None):
