@@ -29,6 +29,10 @@ STREAM_AUTH_GRACE = 600
 # A device that closes the event stream this many seconds after it opened, or
 # sooner, without having sent an event is connected to again only after as long.
 STREAM_EMPTY_PAUSE = 5
+# Seconds without an event on the stream after which active sensors are
+# cleared, on a device that sends heartbeats. Longer than the 10 seconds between
+# the heartbeats of some devices, so that it only passes when the device is gone.
+STREAM_SILENCE_CLEAR = 15
 SNAPSHOT_TIMEOUT = 10
 RECORDING_SEARCH_TIMEOUT = 30
 DOWNLOAD_TIMEOUT = 300
