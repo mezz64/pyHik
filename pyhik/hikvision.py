@@ -59,6 +59,7 @@ _LOGGING = logging.getLogger(__name__)
 # Keep matching exact: other firmware versions may behave differently.
 _BROKEN_ALERT_STREAM_DEVICES = [
     ('DS-KV8113-WME1(B)', 'V2.2.53', 'build 230918'),
+    ('HA-DS-IP2', 'V2.2.78', 'build 241012'),
 ]
 
 # Characters of an eventType-less alert packet written to the debug log.
