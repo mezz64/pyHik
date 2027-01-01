@@ -46,7 +46,7 @@ from pyhik.constants import (
     STREAM_AUTH_RETRY_INTERVAL, STREAM_AUTH_GRACE, STREAM_EMPTY_PAUSE,
     CHANNEL_NAMES, ID_TYPES,
     VALID_NOTIFICATION_METHODS, TRIGGERS_CAP_SUFFIX, TRIGGERS_CAP_EVENTS,
-    STREAM_READ_SIZE,
+    STREAM_READ_SIZE, STREAM_SILENCE_CLEAR,
     __version__)
 
 # Register the default namespace to avoid ns0: prefixes in serialized XML
@@ -339,6 +339,15 @@ class HikCamera(object):
         self.event_states = {}
 
         self.watchdog = Watchdog(300.0, self.watchdog_handler)
+
+        # Clears the active sensors when the stream goes silent: the stream
+        # thread is then waiting for data and cannot. See _handle_event.
+        self._silence_timer = Watchdog(STREAM_SILENCE_CLEAR,
+                                       self._silence_handler)
+        self._heartbeat_seen = False
+        # Held to change event_states, as the timer runs on a thread of its
+        # own. Not held while callbacks run: they may call disconnect().
+        self._states_lock = threading.Lock()
 
         if not host:
             _LOGGING.error('Host not specified! Cannot continue.')
@@ -1184,8 +1193,7 @@ class HikCamera(object):
                                 try:
                                     tree = ET.fromstring(parse_string)
                                     got_event = True
-                                    self.process_stream(tree, parse_string)
-                                    self.update_stale()
+                                    self._handle_event(tree, parse_string)
                                 except ET.ParseError as err:
                                     _LOGGING.warning('XML parse error in stream.')
                                 parse_string = ""
@@ -1212,8 +1220,7 @@ class HikCamera(object):
                                     tree = json_event_to_element(json_string)
                                     if tree is not None:
                                         got_event = True
-                                        self.process_stream(tree, json_string)
-                                        self.update_stale()
+                                        self._handle_event(tree, json_string)
                                         json_string = ""
 
                     if kill_event.is_set():
@@ -1320,6 +1327,8 @@ class HikCamera(object):
                 parse_string = ""
                 json_string = ""
                 self.watchdog.stop()
+                # Not needed while reconnecting, which clears them itself.
+                self._silence_timer.stop()
                 self.hik_request_stream.close()
                 # disconnect() sets the kill event and then joins this thread
                 # with no timeout, so every wait in here is a wait its caller
@@ -1335,7 +1344,30 @@ class HikCamera(object):
         _LOGGING.debug('Stopping event stream thread for %s', self.name)
         self._set_stream_connected(False)
         self.watchdog.stop()
+        self._silence_timer.stop()
         self.hik_request_stream.close()
+
+    def _handle_event(self, tree, raw):
+        """Process an event of the stream, and watch for silence after it."""
+        self.process_stream(tree, raw)
+        self.update_stale()
+        # A device that loses power leaves the connection open and silent, and
+        # the read times out only after READ_TIMEOUT. Without heartbeats
+        # silence is normal, and a device may send an event only when it starts
+        # and ends. With them, each one already clears what is not repeated.
+        if self._heartbeat_seen and any(
+                state[0] is True for states in self.event_states.values()
+                for state in states):
+            self._silence_timer.pet()
+        else:
+            self._silence_timer.stop()
+
+    def _silence_handler(self):
+        """Clear the active sensors, as the stream has gone silent."""
+        if self._stream_connected:
+            _LOGGING.debug('%s Nothing on the event stream for %d seconds.',
+                           self.name, STREAM_SILENCE_CLEAR)
+            self.update_stale()
 
     def process_stream(self, tree, raw=None):
         """Process incoming event stream packets."""
@@ -1405,23 +1437,25 @@ class HikCamera(object):
 
         # Take care of keep-alive
         if len(etype) > 0 and etype == 'Video Loss':
+            self._heartbeat_seen = True
             self.watchdog.pet()
 
         # Track state if it's in the event list.
         if len(etype) > 0:
-            state = self.fetch_attributes(etype, echid)
+            # A device that reports no state only posts while the event
+            # is happening, so the packet itself is the active signal;
+            # update_stale() clears it once the posts stop.
+            estate = estate is None or estate == 'active'
+            with self._states_lock:
+                state = self.fetch_attributes(etype, echid)
+                if state:
+                    old_state = state[0]
+                    attr = [estate, echid, ecount,
+                            datetime.datetime.now(), target_type]
+                    self.update_attributes(etype, echid, attr)
             if state:
                 # Determine if state has changed
                 # If so, publish, otherwise do nothing.
-                # A device that reports no state only posts while the event
-                # is happening, so the packet itself is the active signal;
-                # update_stale() clears it once the posts stop.
-                estate = estate is None or estate == 'active'
-                old_state = state[0]
-                attr = [estate, echid, ecount,
-                        datetime.datetime.now(), target_type]
-                self.update_attributes(etype, echid, attr)
-
                 if estate != old_state:
                     self.publish_changes(etype, echid)
                 self.watchdog.pet()
@@ -1431,22 +1465,26 @@ class HikCamera(object):
         # Some events don't post an inactive XML, only active.
         # If we don't get an active update for 5 seconds we can
         # assume the event is no longer active and update accordingly.
-        for etype, echannels in self.event_states.items():
-            for eprop in echannels:
-                if eprop[3] is not None:
-                    sec_elap = ((datetime.datetime.now()-eprop[3])
-                                .total_seconds())
-                    # print('Seconds since last update: {}'.format(sec_elap))
-                    if sec_elap > 5 and eprop[0] is True:
-                        _LOGGING.debug('Updating stale event %s on CH(%s)',
-                                       etype, eprop[1])
-                        # Keep the last detection target so consumers can pair
-                        # it with the last tripped time.
-                        attr = [False, eprop[1], eprop[2],
-                                datetime.datetime.now(),
-                                eprop[4] if len(eprop) > 4 else None]
-                        self.update_attributes(etype, eprop[1], attr)
-                        self.publish_changes(etype, eprop[1])
+        cleared = []
+        with self._states_lock:
+            for etype, echannels in self.event_states.items():
+                for eprop in echannels:
+                    if eprop[3] is not None:
+                        sec_elap = ((datetime.datetime.now()-eprop[3])
+                                    .total_seconds())
+                        # print('Seconds since last update: {}'.format(sec_elap))
+                        if sec_elap > 5 and eprop[0] is True:
+                            _LOGGING.debug('Updating stale event %s on CH(%s)',
+                                           etype, eprop[1])
+                            # Keep the last detection target so consumers can
+                            # pair it with the last tripped time.
+                            attr = [False, eprop[1], eprop[2],
+                                    datetime.datetime.now(),
+                                    eprop[4] if len(eprop) > 4 else None]
+                            self.update_attributes(etype, eprop[1], attr)
+                            cleared.append((etype, eprop[1]))
+        for etype, echid in cleared:
+            self.publish_changes(etype, echid)
 
     def publish_changes(self, etype, echid):
         """Post updates for specified event type."""

@@ -1767,6 +1767,105 @@ class EmptyStreamTestCase(unittest.TestCase):
         self.assertFalse(camera.event_states["Motion"][0][0])
 
 
+class SilentStreamTestCase(unittest.TestCase):
+    """A device that loses power leaves the stream open, but silent."""
+
+    MOTION = ALERT_XML.format(etype="VMD", extra="")
+    MOTION_ENDED = MOTION.replace(">active<", ">inactive<")
+    HEARTBEAT = ALERT_XML.format(etype="videoloss", extra="").replace(
+        ">active<", ">inactive<")
+
+    def setUp(self):
+        self.camera = make_camera({"VMD": [1]})
+        self.camera.hik_request_stream = MagicMock()
+        self.camera._silence_timer.time = 0.2
+        self.addCleanup(self.camera._silence_timer.stop)
+        self.cleared = threading.Event()
+        self.updates = []
+        self.camera.add_update_callback(
+            self.updated, "{}.Motion.1".format(self.camera.get_id))
+
+    def motion(self):
+        return self.camera.fetch_attributes("Motion", 1)[0]
+
+    def updated(self, _):
+        self.updates.append((self.motion(), self.camera.stream_connected))
+        if self.updates[-1] == (False, True) and (True, True) in self.updates:
+            self.cleared.set()
+
+    def run_silent(self, events, silence):
+        """Send the events, then nothing until `silence` returns."""
+        kill_event = threading.Event()
+
+        def silent():
+            # As if the last events came more than 5 seconds ago.
+            for state in self.camera.event_states["Motion"]:
+                state[3] -= datetime.timedelta(seconds=6)
+            silence()
+            kill_event.set()
+
+        self.camera.hik_request_stream.get.return_value = stream_response(
+            [event.encode() + b"\r\n" for event in events], at_end=silent)
+        self.camera.alert_stream(threading.Event(), kill_event)
+
+    def test_motion_is_cleared_while_the_stream_is_silent(self):
+        seen = []
+        self.run_silent([self.HEARTBEAT, self.MOTION],
+                        lambda: seen.append(self.cleared.wait(5)))
+
+        # Cleared before the read ended, and the stream still counts as up.
+        self.assertEqual(seen, [True])
+        self.assertEqual([u for u in self.updates if u[1]],
+                         [(False, True), (True, True), (False, True)])
+
+    def test_without_heartbeats_silence_is_normal(self):
+        """Such a device may post an event only when it starts and ends."""
+        seen = []
+        self.run_silent([self.MOTION],
+                        lambda: seen.append(self.cleared.wait(0.6)))
+
+        self.assertEqual(seen, [False])
+        self.assertTrue(self.motion())
+
+    def test_an_event_starts_the_wait_again(self):
+        timer = self.camera._silence_timer = MagicMock()
+        self.run_silent([self.HEARTBEAT, self.MOTION, self.MOTION, self.HEARTBEAT],
+                        lambda: None)
+
+        self.assertEqual(timer.pet.call_count, 3)
+
+    def test_nothing_to_clear_leaves_no_timer(self):
+        timer = self.camera._silence_timer = MagicMock()
+        self.run_silent([self.HEARTBEAT, self.MOTION, self.MOTION_ENDED],
+                        lambda: timer.stop.assert_called())
+
+        self.assertEqual(timer.pet.call_count, 1)
+        self.assertEqual(timer.mock_calls[-1], call.stop())
+
+    def test_the_end_of_the_stream_stops_the_timer(self):
+        self.camera._silence_timer.time = 60
+        self.run_silent([self.HEARTBEAT, self.MOTION], lambda: None)
+
+        self.assertIsNone(self.camera._silence_timer._timer)
+
+    def test_a_callback_may_disconnect_when_the_timer_clears(self):
+        """The states lock must not be held then: disconnect() waits for the
+        stream thread, which may be waiting for the lock."""
+        free = []
+
+        def callback(_):
+            if self.cleared.is_set() and not free:
+                free.append(self.camera._states_lock.acquire(timeout=1))
+                self.camera._states_lock.release()
+
+        self.camera.add_update_callback(
+            callback, "{}.Motion.1".format(self.camera.get_id))
+        self.run_silent([self.HEARTBEAT, self.MOTION],
+                        lambda: (self.cleared.wait(5), time.sleep(0.1)))
+
+        self.assertEqual(free, [True])
+
+
 class StreamLockoutTestCase(_StreamRunner, unittest.TestCase):
     """A Hikvision device that has locked the user out says so in its 401,
     and for how long. The stream waits that out."""
