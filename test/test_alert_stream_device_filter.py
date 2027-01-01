@@ -48,6 +48,24 @@ class AlertStreamDeviceFilterTests(unittest.TestCase):
         camera.disconnect()
         self.assertFalse(camera.kill_thrd.is_set())
 
+    def test_ha_ds_ip2_skips_stream(self):
+        """Values as reported in home-assistant/core#200114."""
+        info = {
+            'model': 'HA-DS-IP2',
+            'firmwareVersion': 'V2.2.78',
+            'firmwareReleasedDate': 'build 241012',
+        }
+        camera = make_camera(**info)
+        camera.thrd = MagicMock()
+        camera.start_stream()
+        camera.thrd.start.assert_not_called()
+
+        # Another firmware may have a working stream.
+        camera = make_camera(**dict(info, firmwareVersion='V2.2.79'))
+        camera.thrd = MagicMock()
+        camera.start_stream()
+        camera.thrd.start.assert_called_once_with()
+
     def test_additional_device_can_be_added_without_changing_start_stream(self):
         additional = ('EXAMPLE-INTERCOM', 'V9.9.9', 'build 999999')
         with patch('pyhik.hikvision._BROKEN_ALERT_STREAM_DEVICES',
