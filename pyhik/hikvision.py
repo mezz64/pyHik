@@ -282,7 +282,9 @@ def _mac_address(value):
 
 
 def _device_id(device_info):
-    """Return the ID of a device: its deviceID, or one made from its serial and MAC.
+    """Return the ID of a device, and where it comes from (see HikCamera.id_source).
+
+    The ID is its deviceID, or one made from its serial and MAC.
 
     Some devices report a short deviceID (often a channel or panel number), or
     none, too short to tell devices apart. They get a UUID instead. It is derived
@@ -294,7 +296,7 @@ def _device_id(device_info):
     """
     device_id = _info_text(device_info, 'deviceID')
     if len(device_id) > 10:
-        return device_id
+        return device_id, 'device'
     serial = _info_text(device_info, 'serialNumber').lower()
     mac = re.sub('[^0-9a-f]', '', _info_text(device_info, 'macAddress').lower())
     parts = []
@@ -303,8 +305,8 @@ def _device_id(device_info):
     if len(mac) == 12 and _real_value(mac):
         parts.append(f'macAddress:{mac}')
     if parts:
-        return uuid.uuid5(_FALLBACK_ID_NAMESPACE, '|'.join(parts))
-    return uuid.uuid4()
+        return uuid.uuid5(_FALLBACK_ID_NAMESPACE, '|'.join(parts)), 'derived'
+    return uuid.uuid4(), 'random'
 
 
 class _SharedRequest:
@@ -353,6 +355,11 @@ class HikCamera(object):
         self.usr = usr
         self.pwd = pwd
         self.cam_id = 0
+        # Where the ID comes from: 'device' (its own deviceID), 'derived' (made from
+        # its serial number or MAC address, the same at every connection) or
+        # 'random' (it reports neither, a new one at every connection). None
+        # without an ID.
+        self.id_source = None
         self.name = ''
         # True if the device answered but rejected the credentials, so that a
         # missing device ID can be told apart from an unreachable device.
@@ -781,6 +788,7 @@ class HikCamera(object):
         if device_info is None:
             self.name = None
             self.cam_id = None
+            self.id_source = None
             self.event_states = None
             return
 
@@ -803,7 +811,7 @@ class HikCamera(object):
         if 'deviceName' in device_info:
             self.name = device_info['deviceName']
         # Also without a deviceID element at all.
-        self.cam_id = _device_id(device_info)
+        self.cam_id, self.id_source = _device_id(device_info)
 
         events_available = self.get_event_triggers(VALID_NOTIFICATION_METHODS)
         if events_available:

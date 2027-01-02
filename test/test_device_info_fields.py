@@ -114,7 +114,7 @@ class DeviceInfoFieldsTests(unittest.TestCase):
         """The ID still comes from the values as reported."""
         info = {'deviceID': '1', 'serialNumber': 'AB123', 'macAddress': 'AA-BB-CC-DD-EE-FF'}
         camera, asked = make_camera(info)
-        self.assertEqual(camera.cam_id, _device_id(info))
+        self.assertEqual((camera.cam_id, camera.id_source), _device_id(info))
         asked.assert_called_once()
 
     def test_mac_address_helper(self):
