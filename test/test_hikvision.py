@@ -2313,13 +2313,42 @@ class NamespaceTestCase(unittest.TestCase):
 class DeviceIdTestCase(unittest.TestCase):
     """The ID of a device, and the one made up for a short deviceID."""
 
-    def _camera_id(self, device_info):
+    def _camera(self, device_info):
         with patch("pyhik.hikvision.requests.Session") as mock_session, \
                 patch("pyhik.hikvision.HikCamera.get_device_info",
                       return_value=device_info):
             mock_session.return_value.get.return_value.status_code = (
                 requests.codes.not_found)
-            return HikCamera(host="localhost").get_id
+            return HikCamera(host="localhost")
+
+    def _camera_id(self, device_info):
+        return self._camera(device_info).get_id
+
+    def test_id_source_says_where_the_id_comes_from(self):
+        serial = {"serialNumber": "SN12345"}
+        mac = {"macAddress": "44:19:b6:00:00:01"}
+        placeholders = {"serialNumber": "N/A", "macAddress": "00:00:00:00:00:00"}
+        # A device's own ID can look like one pyHik makes.
+        own_uuid = {"deviceID": "5d3a9f40-7e21-4c86-b0d9-2a8e6f1c7b03"}
+        for info, source in (
+                ({"deviceID": "12345678901", **serial, **mac}, "device"),
+                ({**own_uuid, **serial}, "device"),
+                ({"deviceID": "1234567890", **serial, **mac}, "derived"),
+                ({"deviceID": "1", **serial}, "derived"),
+                ({"deviceID": "1", **mac}, "derived"),
+                (serial, "derived"),
+                ({"deviceID": "1", **placeholders}, "random"),
+                ({"deviceID": "1"}, "random"),
+                ({}, "random")):
+            with self.subTest(info=info):
+                self.assertEqual(
+                    self._camera({"deviceName": "Test", **info}).id_source,
+                    source)
+
+    def test_no_id_source_without_an_id(self):
+        camera = self._camera(None)
+        self.assertIsNone(camera.get_id)
+        self.assertIsNone(camera.id_source)
 
     def test_a_long_device_id_is_used_as_it_is(self):
         self.assertEqual(

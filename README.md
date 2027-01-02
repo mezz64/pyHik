@@ -48,6 +48,7 @@ camera.disconnect()
 
 ### Properties
 * `get_id` - unique camera/NVR id: the device's `deviceID`, or, when that is missing or 10 characters or fewer, a `uuid.UUID` derived from its serial number and MAC address, the same at every connection. Placeholder serials (`0`, `N/A`, ...) are ignored, and the MAC is read as its 12 hex digits whatever its format. Only a device that reports neither gets a random UUID
+* `id_source` - where `get_id` comes from: `'device'` (the device's own `deviceID`), `'derived'` (made from its serial number or MAC address, the same at every connection) or `'random'` (it reports neither, so a new one at every connection); `None` when `get_id` is `None`
 * `get_name` - camera/NVR name
 * `get_type` - device type (`CAM` or `NVR`)
 * `device_model`, `firmware_version`, `firmware_build`, `serial_number`, `mac_address` - from the device information read at start-up, without another request; `''` when the device does not report one, or reports a placeholder that many devices share (`N/A`, `0`, `00:00:00:00:00:00`, as for `get_id`). The serial number is as the device reports it. The MAC address is given as `aa:bb:cc:dd:ee:ff` (lowercase, colons), the form device trackers match, when the device reports 12 hex digits with or without `:`, `-` or `.` separators, and as the device reports it otherwise
